@@ -22,15 +22,30 @@ function monthRange(month: DateTime): { start: string; end: string } | null {
   };
 }
 
-/**
- * Open slots for the visible month, cached per month, zone and duration, with
- * the next month prefetched so paging forward feels instant.
- */
+/** Open slots of an event type, as guests see them. */
 export function useMonthSlots(
   eventTypeId: string,
   monthKey: string,
   zone: string,
   durationMinutes: number | undefined,
+) {
+  const load = useCallback(
+    (start: string, end: string) => api.slots(eventTypeId, start, end, durationMinutes),
+    [eventTypeId, durationMinutes],
+  );
+  return useSlotsByMonth(`${eventTypeId}|${durationMinutes ?? ""}`, load, monthKey, zone);
+}
+
+/**
+ * Open slots for the visible month, cached per month, zone and source, with
+ * the next month prefetched so paging forward feels instant. Another `source`
+ * reads them again.
+ */
+export function useSlotsByMonth(
+  source: string,
+  loadSlots: (start: string, end: string) => Promise<SlotsResponse>,
+  monthKey: string,
+  zone: string,
 ) {
   const [cache, setCache] = useState<Record<string, Slot[]>>({});
   const [failure, setFailure] = useState<{ key: string; error: unknown }>();
@@ -40,8 +55,8 @@ export function useMonthSlots(
   const inflight = useRef(new Set<string>());
 
   const keyOf = useCallback(
-    (m: string) => `${eventTypeId}|${durationMinutes ?? ""}|${zone}|${m}|${version}`,
-    [eventTypeId, durationMinutes, zone, version],
+    (m: string) => `${source}|${zone}|${m}|${version}`,
+    [source, zone, version],
   );
 
   useEffect(() => {
@@ -55,7 +70,7 @@ export function useMonthSlots(
       }
       inflight.current.add(k);
       try {
-        const res = await api.slots(eventTypeId, range.start, range.end, durationMinutes);
+        const res = await loadSlots(range.start, range.end);
         setCache((c) => ({ ...c, [k]: res.slots }));
       } catch (error) {
         if (primary) setFailure({ key: k, error });
@@ -65,7 +80,7 @@ export function useMonthSlots(
     };
     const month = monthStart(monthKey, zone);
     void load(month, true).then(() => load(month.plus({ months: 1 }), false));
-  }, [eventTypeId, durationMinutes, monthKey, zone, keyOf]);
+  }, [loadSlots, monthKey, zone, keyOf]);
 
   const refresh = useCallback(() => {
     setFailure(undefined);

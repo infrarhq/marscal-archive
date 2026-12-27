@@ -9,6 +9,7 @@ import {
   activeAttendees,
   capitalize,
   durationMinutes,
+  hasOpenOffer,
   isLive,
   joinNow,
   locationIcon,
@@ -270,6 +271,7 @@ function BookingRow({
                 {t("bookings.seats", { taken: people.length, total: b.seatsTotal })}
               </span>
             )}
+            {b.status === "pending" && hasOpenOffer(b) && ` · ${t("proposals.status.row")}`}
             <span className="bk-meta-where"> · {where}</span>
           </span>
         </span>
@@ -316,6 +318,8 @@ function BookingRow({
           <StatusDot tone="accent">{t("bookings.status.live")}</StatusDot>
         ) : ended && b.status === "accepted" ? (
           <StatusDot>{t("bookings.status.done")}</StatusDot>
+        ) : b.status === "accepted" && hasOpenOffer(b) ? (
+          <StatusDot tone="info">{t("proposals.status.row")}</StatusDot>
         ) : (
           <StatusDot tone={status.tone}>{status.label}</StatusDot>
         )}

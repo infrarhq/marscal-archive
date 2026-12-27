@@ -43,6 +43,19 @@ export function isOpen(b: Booking): boolean {
   return b.status === "pending" || b.status === "accepted";
 }
 
+/** The guest who booked, among those still coming. */
+export function booker(b: Booking) {
+  return activeAttendees(b).find((a) => !a.addedBy);
+}
+
+/** New times can be offered on a single meeting with one guest, not on groups or series. */
+export function canPropose(b: Booking): boolean {
+  return isOpen(b) && !!b.eventTypeId && b.seatsTotal === null && !b.recurrenceId && !!booker(b);
+}
+
+/** New times were sent and the guest has not answered yet. */
+export const hasOpenOffer = (b: Booking): boolean => b.proposal?.status === "open";
+
 /** Confirmed and happening right now. */
 export function isLive(b: Booking, now: number): boolean {
   return b.status === "accepted" && Date.parse(b.startAt) <= now && Date.parse(b.endAt) > now;

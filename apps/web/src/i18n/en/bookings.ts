@@ -148,7 +148,7 @@ export default {
   "bookings.action.accept": "Accept",
   "bookings.action.reject": "Reject",
   "bookings.action.cancel": "Cancel booking",
-  "bookings.action.reschedule": "Request reschedule",
+  "bookings.action.reschedule": "Reschedule",
 
   "bookings.notify.none": "There are no guests to email.",
   "bookings.notify.cancelled_one": "{names} gets a cancellation email.",

@@ -61,6 +61,25 @@ export const MESSAGES = {
   reschedule_request_heading: "{host} asked you to pick a new time",
   reschedule_request_body:
     "The time below no longer works. The attached update removes it from your calendar.",
+  proposal_subject: "New times for {title}",
+  proposal_heading_one: "{host} proposed a new time",
+  proposal_heading_other: "{host} proposed new times",
+  proposal_body_booking:
+    "Accept a time, pick another one or decline. Nothing changes until you answer.",
+  proposal_body_request:
+    "Accept a time, pick another one or decline. A time you accept is confirmed right away.",
+  proposal_accepted_heading: "{attendee} accepted your new time",
+  proposal_declined_subject: "New time declined: {title}",
+  proposal_declined_heading: "{attendee} declined your new time",
+  proposal_expired_subject: "No answer about the new time: {title}",
+  proposal_expired_heading: "{attendee} did not answer about the new time",
+  proposal_kept_booking:
+    "The meeting stays at the time below. You can propose other times or cancel it in Marscal.",
+  proposal_kept_request:
+    "The request below still waits for you. Accept it, reject it or propose other times in Marscal.",
+  label_proposed: "New times",
+  label_answer_by: "Answer by",
+  label_message: "Message",
   label_what: "What",
   label_when: "When",
   label_who: "Who",
@@ -85,6 +104,7 @@ export const MESSAGES = {
   action_manage: "Reschedule or cancel",
   action_view: "View or leave",
   action_pick_time: "Pick a new time",
+  action_choose: "Choose a time",
   action_book_again: "Book another time",
   action_add_calendar: "Add to calendar",
   action_join: "Join",

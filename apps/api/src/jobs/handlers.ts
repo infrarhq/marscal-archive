@@ -10,9 +10,19 @@ import { cloudAccess, loadCloudState, requireEmailAllowance } from "../cloud.js"
 import type { Config } from "../config.js";
 import { type Db, type Queryable, withTx } from "../db/pool.js";
 import type { SecretBox } from "../lib/secretbox.js";
-import type { BookingEvent } from "../modules/bookings/notifier.js";
+import {
+  type BookingChange,
+  type BookingEvent,
+  OutboxNotifier,
+  type ProposalEvent,
+} from "../modules/bookings/notifier.js";
+import { expireProposal } from "../modules/bookings/proposals.js";
 import type { MeetingLinkJob } from "../modules/bookings/service.js";
-import { type BookingDetails, loadBookingDetails } from "../notifications/booking-details.js";
+import {
+  type BookingDetails,
+  loadBookingDetails,
+  loadProposalDetails,
+} from "../notifications/booking-details.js";
 import { bookingEmails } from "../notifications/booking-emails.js";
 import { withOrganisation } from "../notifications/brand.js";
 import type { EmailContext } from "../notifications/email-layout.js";
@@ -30,7 +40,7 @@ export interface HandlerDeps {
   onBookingEvent?: (event: BookingEvent) => void;
 }
 
-const WEBHOOK_EVENT: Record<BookingEvent["type"], string> = {
+const WEBHOOK_EVENT: Record<BookingChange["type"], string> = {
   created: "booking.created",
   rescheduled: "booking.rescheduled",
   confirmed: "booking.confirmed",
@@ -54,7 +64,7 @@ const LATE_LINK_AFTER_MS = 10 * 60_000;
  */
 async function dispatchBookingEvent(
   deps: HandlerDeps,
-  event: BookingEvent,
+  event: BookingChange,
   { attempt, log }: JobContext,
 ): Promise<void> {
   let linkIsLate = false;
@@ -112,7 +122,9 @@ async function dispatchBookingEvent(
       if (event.type === "created" && b.status === "pending") {
         // Reminders wait for confirmation.
       } else await scheduleWorkflows(tx, b, "booked");
-    } else if (event.type === "rescheduled") await scheduleWorkflows(tx, b, "rescheduled");
+    } else if (event.type === "rescheduled")
+      // A request that nobody had confirmed is booked only now.
+      await scheduleWorkflows(tx, b, event.offerFor === "request" ? "booked" : "rescheduled");
     else if (event.type === "cancelled" || event.type === "rejected")
       await scheduleWorkflows(tx, b, "cancelled");
 
@@ -137,6 +149,22 @@ async function dispatchBookingEvent(
           : {}),
       },
     );
+  });
+  deps.onBookingEvent?.(event);
+}
+
+/** An offer of new times only sends emails: calendars and webhooks follow the booking itself. */
+async function announceProposal(deps: HandlerDeps, event: ProposalEvent): Promise<void> {
+  const b = await loadBookingDetails(deps.db, event.bookingId);
+  const proposal = await loadProposalDetails(deps.db, event.proposalId);
+  if (!b || !proposal) return;
+  // Answered, replaced, withdrawn or cancelled in the meantime: that change has its own email.
+  const open = b.status === "pending" || b.status === "accepted";
+  if (!open || (event.type === "times_proposed" && proposal.status !== "open")) return;
+  const email = await withOrganisation(deps.db, deps.email);
+  const messages = bookingEmails(email, { type: event.type, proposal }, b);
+  await withTx(deps.db, async (tx) => {
+    for (const m of messages) await enqueue(tx, "email.send", m, { maxAttempts: 6 });
   });
   deps.onBookingEvent?.(event);
 }
@@ -223,7 +251,10 @@ export function registerHandlers(worker: JobWorker, deps: HandlerDeps): void {
     },
   );
   worker.register("booking.event", (event: BookingEvent, ctx) =>
-    dispatchBookingEvent(deps, event, ctx),
+    "proposalId" in event ? announceProposal(deps, event) : dispatchBookingEvent(deps, event, ctx),
+  );
+  worker.register("booking.proposal_expire", ({ proposalId }: { proposalId: string }) =>
+    withTx(deps.db, (tx) => expireProposal(tx, new OutboxNotifier(), proposalId)),
   );
   worker.register("booking.late_link", ({ bookingId }: { bookingId: string }) =>
     sendLateLink(deps, bookingId),

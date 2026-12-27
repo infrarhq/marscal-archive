@@ -107,6 +107,28 @@ export async function loadBookingDetails(
   };
 }
 
+/** New times a host offered for a booking. */
+export interface ProposalDetails {
+  status: "open" | "accepted" | "declined" | "expired" | "withdrawn";
+  starts: Date[];
+  durationMinutes: number;
+  message: string;
+  reply: string;
+  expiresAt: Date;
+}
+
+export async function loadProposalDetails(
+  q: Queryable,
+  proposalId: string,
+): Promise<ProposalDetails | undefined> {
+  const { rows } = await q.query<ProposalDetails>(
+    `SELECT status, starts, duration_minutes AS "durationMinutes", message, reply, expires_at AS "expiresAt"
+       FROM booking_proposals WHERE id = $1`,
+    [proposalId],
+  );
+  return rows[0];
+}
+
 export function activeAttendees(b: BookingDetails): AttendeeDetails[] {
   return b.attendees.filter((a) => !a.cancelledAt);
 }

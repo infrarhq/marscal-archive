@@ -691,6 +691,101 @@
   color: var(--text-2);
 }
 
+/* Offering new times: the guests' calendar, at the size of a dialog. */
+.bk-reschedule-mode {
+  align-self: flex-start;
+}
+.bk-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-20);
+}
+.bk-picker-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 208px;
+  gap: var(--space-24);
+}
+.bk-picker .pub-cal-head {
+  margin-bottom: var(--space-12);
+}
+.bk-picker .pub-month {
+  font: var(--type-display-m);
+}
+.bk-picker .pub-day {
+  height: 36px;
+  font-size: 14px;
+}
+.bk-picker-times {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-width: 0;
+}
+.bk-picker-times h3 {
+  font: var(--type-body-strong);
+  line-height: 32px;
+}
+.bk-picker-slots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-8);
+  align-content: start;
+  max-height: 232px;
+  /* Room for the focus ring, which the scroll area would clip. */
+  margin: -3px;
+  padding: 3px;
+  overflow-y: auto;
+}
+.bk-picker .pub-slot {
+  height: 36px;
+}
+.bk-picker .pub-slot:disabled {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--disabled-text);
+  cursor: not-allowed;
+}
+.bk-picked {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+.bk-picked-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+.bk-picked ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bk-picked li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font: var(--type-small-strong);
+}
+.bk-picked li > span {
+  display: flex;
+  flex-direction: column;
+}
+.bk-picked .caption {
+  font: var(--type-caption);
+}
+.bk-offered {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 @media (max-width: 900px) {
   .bk-top-actions,
   .bk-keys {
@@ -750,6 +845,12 @@
   }
   .bk-summary {
     align-items: flex-start;
+  }
+  .bk-picker-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bk-picker-slots {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @media (pointer: coarse) {

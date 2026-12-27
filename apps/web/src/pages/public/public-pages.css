@@ -76,6 +76,103 @@
   }
 }
 
+/* ── New times offered by the host ───────────────────────────────────── */
+.pp-offer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-20);
+  padding: 28px var(--space-32);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+}
+.pp-offer-message p {
+  margin-top: var(--space-4);
+  font: var(--type-body);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pp-offer fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.pp-offer legend {
+  padding: 0 0 var(--space-8);
+}
+.pp-offer-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-12);
+  min-height: 52px;
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+.pp-offer-time:hover {
+  border-color: var(--border-hover);
+}
+.pp-offer-time:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.pp-offer-time input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.pp-offer-time input:focus-visible {
+  outline: none;
+}
+.pp-offer-time.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.pp-offer-day {
+  font: var(--type-body-strong);
+  color: var(--text);
+}
+.pp-offer-hours {
+  margin-left: auto;
+  font: var(--type-figure-m);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.pp-offer-time.taken {
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+.pp-offer-time.taken .pp-offer-day,
+.pp-offer-time.taken .pp-offer-hours {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.pp-offer-taken {
+  flex-basis: 100%;
+  padding-left: 28px;
+  font: var(--type-caption);
+  color: var(--muted);
+}
+.pp-offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.pp-offer-until {
+  font: var(--type-small);
+  color: var(--muted);
+}
+
 /* ── Ticket ───────────────────────────────────────────────────────────── */
 .pp-ticket-wrap {
   position: relative;
@@ -554,6 +651,17 @@ a.pp-person-name:hover {
 
 /* ── Responsive ───────────────────────────────────────────────────────── */
 @media (max-width: 560px) {
+  .pp-offer {
+    padding: var(--space-20);
+  }
+  .pp-offer-actions > * {
+    flex: 1 1 100%;
+  }
+  /* Under the day, not on the other side of the line. */
+  .pp-offer-hours {
+    flex-basis: 100%;
+    margin-left: 28px;
+  }
   .pp-manage {
     gap: var(--space-24);
   }

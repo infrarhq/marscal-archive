@@ -79,6 +79,7 @@ marscal/
 | `event_types`, `event_type_hosts` | Personal or team events with every option; team hosts are `fixed` or `pooled`. |
 | `bookings` | Time, status, resolved location, iCalendar UID and sequence, seats, recurring series id. |
 | `booking_attendees` | One row per guest (several for seated events), with answers and a hashed manage token. Rows with `added_by` are people added later by a host or the guest; they hold no seat. |
+| `booking_proposals` | New times a host offered to the guest, with the answer. At most one is open per booking. |
 | `booking_hosts` | One row per host with a `tstzrange`; `EXCLUDE USING gist (user_id WITH =, period WITH &&) WHERE (active)`. |
 | `booking_references` | Events written into external calendars, for later deletion. |
 | `workflows`, `workflow_event_types` | Email automations and the events they apply to. |
@@ -140,6 +141,18 @@ leave it: cancelling and rescheduling with it are refused. When the guest
 reschedules, the added people move to the replacement booking. Each change bumps
 the iCalendar sequence and emits `attendee_added` or `attendee_removed` through
 the outbox (emails, calendar sync, `booking.attendee_*` webhooks).
+
+A host can offer one to three new times for a booking with a single guest
+(`POST /api/bookings/:uid/proposal`), not for seated events or series. The times come from the
+hosts' own availability without the minimum notice, and stay with the same person of a round
+robin team. The booking does not change until the guest who booked answers from their manage
+link. Accepting replaces the booking like a reschedule, in one transaction that checks the time
+again, and confirms it even when the event needs approval. Declining only closes the offer.
+Offered times are not held. While an offer is open, the minimum notice for changes does not
+stop that guest. `booking.proposal_expire` closes an offer two hours before the meeting, or
+halfway there when less than four hours are left, and never after its last time. Moving,
+confirming or cancelling the booking withdraws it. Offers send emails through the outbox and
+no webhooks: `booking.rescheduled` follows when the guest accepts.
 
 Google Meet and Microsoft Teams conferences are created from the booking outbox
 before confirmation emails are composed. The organiser's native calendar event

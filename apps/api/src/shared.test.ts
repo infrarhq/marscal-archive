@@ -481,5 +481,27 @@ describe.skipIf(!(await databaseAvailable()))("shared service, Personal", () => 
     await app.marscal.shared?.each("destinations", () =>
       app.marscal.calendars.reconcileDestinations(),
     );
+
+    // New times stay in the workspace of the booking, for hosts, guests and the worker.
+    const url = `/api/bookings/${first.uid}/proposal`;
+    const later = `${upcomingMonday()}T11:00:00.000Z`;
+    expect((await b.request("POST", url, { starts: [later] })).status).toBe(404);
+    expect((await a.request("POST", url, { starts: [later] })).status).toBe(204);
+    mailer.sent.length = 0;
+    await app.marscal.worker.drain();
+    expect(mailer.sent.map((m) => [m.to, m.subject])).toEqual([
+      ["guest0@example.test", "New times for alpha"],
+    ]);
+    const { rows } = await owner.query(
+      "SELECT p.workspace_id = b.workspace_id AS same FROM booking_proposals p JOIN bookings b ON b.id = p.booking_id",
+    );
+    expect(rows).toEqual([{ same: true }]);
+    const moved = await b.request("POST", `/api/public/bookings/${first.uid}/proposal/accept`, {
+      token: first.manageToken,
+      start: later,
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect((await a.request("GET", `/api/bookings/${moved.body.uid}`)).status).toBe(200);
+    expect((await b.request("GET", `/api/bookings/${moved.body.uid}`)).status).toBe(404);
   });
 });

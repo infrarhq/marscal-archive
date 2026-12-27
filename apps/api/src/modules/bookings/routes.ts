@@ -4,6 +4,8 @@ import {
   BookingScope,
   CancelBooking,
   ChangeMeetingLink,
+  ProposeTimes,
+  SlotsResponse,
 } from "@marscal/contracts";
 import { Type as T } from "@sinclair/typebox";
 import type { AppDeps, TypedApp } from "../../app.js";
@@ -25,6 +27,11 @@ export const BOOKING_SELECT = `
               ELSE 'failed' END AS "linkChange",
          b.seats_total AS "seatsTotal", COALESCE(b.recurrence_id, (SELECT a.recurrence_id FROM booking_attendees a WHERE a.booking_id = b.id AND a.cancelled_at IS NULL AND a.recurrence_id IS NOT NULL LIMIT 1)) AS "recurrenceId",
          b.cancellation_reason AS "cancellationReason", b.cancelled_by AS "cancelledBy", b.created_at AS "createdAt",
+         (SELECT CASE WHEN p.status NOT IN ('accepted', 'withdrawn') THEN json_build_object(
+                   'status', CASE WHEN p.status = 'open' AND p.expires_at <= now() THEN 'expired' ELSE p.status END,
+                   'starts', p.starts, 'durationMinutes', p.duration_minutes, 'message', p.message,
+                   'reply', p.reply, 'expiresAt', p.expires_at) END
+            FROM booking_proposals p WHERE p.booking_id = b.id ORDER BY p.created_at DESC LIMIT 1) AS proposal,
          (SELECT COALESCE(json_agg(json_build_object(
                    'id', a.id, 'name', a.name, 'email', a.email, 'timezone', a.timezone, 'notes', a.notes,
                    'responses', a.responses, 'cancelled', a.cancelled_at IS NOT NULL, 'addedBy', a.added_by) ORDER BY a.created_at), '[]')
@@ -180,6 +187,47 @@ export async function bookingRoutes(
       },
     );
   }
+
+  app.get(
+    "/api/bookings/:uid/proposal/slots",
+    {
+      schema: {
+        params: T.Object({ uid: T.String() }),
+        querystring: T.Object({
+          start: T.String({ format: "date-time" }),
+          end: T.String({ format: "date-time" }),
+        }),
+        response: { 200: SlotsResponse },
+      },
+      config: { rateLimit: { max: 120, timeWindow: "1 minute" } },
+    },
+    async (req) => {
+      const range = { start: Date.parse(req.query.start), end: Date.parse(req.query.end) };
+      const slots = await bookings.proposalSlots(req.params.uid, requireUser(req), range);
+      return { slots: slots.map((s) => ({ start: new Date(s.start).toISOString() })) };
+    },
+  );
+
+  app.post(
+    "/api/bookings/:uid/proposal",
+    {
+      schema: { params: T.Object({ uid: T.String() }), body: ProposeTimes },
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+    },
+    async (req, reply) => {
+      await bookings.proposeTimes(req.params.uid, requireUser(req), req.body);
+      return reply.code(204).send();
+    },
+  );
+
+  app.delete(
+    "/api/bookings/:uid/proposal",
+    { schema: { params: T.Object({ uid: T.String() }) } },
+    async (req, reply) => {
+      await bookings.withdrawTimes(req.params.uid, requireUser(req));
+      return reply.code(204).send();
+    },
+  );
 
   app.post(
     "/api/bookings/:uid/meeting-link",

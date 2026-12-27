@@ -13,6 +13,7 @@ import {
   type Grouping,
 } from "../../components/bookings/BookingList";
 import { PendingStrip } from "../../components/bookings/PendingStrip";
+import { RescheduleDialog } from "../../components/bookings/RescheduleDialog";
 import { useDebounced } from "../../components/bookings/useDebounced";
 import "../../components/bookings/bookings.css";
 import type { IconName } from "../../components/icons";
@@ -112,6 +113,7 @@ export function BookingsPage() {
   const [eventType, setEventType] = useState("");
   const [grouping, setGroupingState] = useState<Grouping>(readGrouping);
   const [dialog, setDialog] = useState<{ action: ReasonAction; booking: Booking } | null>(null);
+  const [rescheduling, setRescheduling] = useState<Booking | null>(null);
   const [accepting, setAccepting] = useState<Set<string>>(() => new Set());
   const searchRef = useRef<HTMLInputElement>(null);
   const managedTeams = me.teams.filter((team) => team.role === "owner" || team.role === "admin");
@@ -304,6 +306,7 @@ export function BookingsPage() {
         accepting={isAccepting(selected.uid)}
         onAccept={() => void accept(selected)}
         onAction={(action) => setDialog({ action, booking: selected })}
+        onReschedule={() => setRescheduling(selected)}
         onChanged={() => {
           refresh();
           if (fetchedBooking) void fetched.reload();
@@ -497,6 +500,17 @@ export function BookingsPage() {
         </div>
       </InspectorLayout>
 
+      {rescheduling && (
+        <RescheduleDialog
+          booking={rescheduling}
+          onClose={() => setRescheduling(null)}
+          onDone={(closed) => {
+            if (closed) deselect(rescheduling.uid);
+            setRescheduling(null);
+            refresh();
+          }}
+        />
+      )}
       {dialog && (
         <BookingActionDialog
           action={dialog.action}

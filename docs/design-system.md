@@ -364,7 +364,8 @@ toast only on failure: `<CopyButton text={url} label={t("action.copyLink")} />`,
 
 Tones: `neutral` (default), `accent` (selection only), `success`, `warning`,
 `danger`, `info`. Mapping for bookings: Confirmed success, Needs confirmation
-warning (pill), Rejected danger, Cancelled (any) neutral, Rescheduled info.
+warning (pill), Rejected danger, Cancelled (any) neutral, Rescheduled info,
+New time proposed info.
 Failed deliveries danger (pill). Cancellation is not an error.
 
 ### Avatar

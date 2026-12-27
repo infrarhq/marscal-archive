@@ -1,11 +1,17 @@
-import { MAX_ADDED_ATTENDEES, type PublicBooking } from "@marscal/contracts";
+import {
+  type BookingCreated,
+  MAX_ADDED_ATTENDEES,
+  type PublicBooking,
+  publicPath,
+} from "@marscal/contracts";
 import { DateTime } from "luxon";
 import { type ReactNode, useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { ApiError, api } from "../../api";
 import { AddAttendeeDialog, RemoveAttendeeDialog } from "../../components/bookings/AttendeeDialogs";
 import { Icon, type IconName } from "../../components/icons";
 import { googleCalendarUrl, outlookCalendarUrl } from "../../components/public/calendarLinks";
+import { ProposalCard } from "../../components/public/ProposalCard";
 import {
   locationIcon,
   PublicProblem,
@@ -34,6 +40,7 @@ import {
 } from "../../components/ui";
 import { plural, type TFunction, useT } from "../../i18n";
 import { browserZone, formatDuration, timeFormat, zoneLabel } from "../../lib/time";
+import { useSession } from "../../session";
 import "./public-pages.css";
 
 type View = "booked" | "pending" | "cancelled" | "declined" | "seatCancelled" | "past";
@@ -153,6 +160,8 @@ function ManageView({
 }) {
   const t = useT();
   const [hour12] = useHour12();
+  const navigate = useNavigate();
+  const { config } = useSession();
   const [cancelling, setCancelling] = useState(false);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<{ id: string; name: string } | null>(null);
@@ -160,8 +169,9 @@ function ManageView({
   const view = viewOf(b);
   const active = view === "booked" || view === "pending";
   // The brand moment: only right after booking, and only for a confirmed meeting.
-  const celebrate = done && view === "booked";
-  const justRequested = done && view === "pending";
+  const proposal = active ? b.proposal : null;
+  const celebrate = done && view === "booked" && !proposal;
+  const justRequested = done && view === "pending" && !proposal;
   const host = b.hosts[0]?.name ?? t("pp.theHost");
 
   const zone = browserZone;
@@ -187,7 +197,9 @@ function ManageView({
   const invited = b.attendee.added && active;
   const title = invited
     ? t("attendees.invitedTitle")
-    : t(view === "booked" && done ? "pp.title.bookedNew" : `pp.title.${view}`);
+    : proposal
+      ? plural(t, "proposals.guest.title", proposal.starts.length)
+      : t(view === "booked" && done ? "pp.title.bookedNew" : `pp.title.${view}`);
   const changeable = active && b.canChange && !b.attendee.added;
   const notStarted = DateTime.fromISO(b.startAt) > DateTime.now();
   // Changes to people apply to this meeting and, on request, the later ones in the series.
@@ -200,6 +212,14 @@ function ManageView({
           .filter((s) => s.status === "accepted" || s.status === "pending").length;
   const seriesLabel = (key: string) => (laterActive > 0 ? t(key) : undefined);
   const ribbon = !celebrate;
+
+  // Accepting moves the meeting, which gives it a new address.
+  const onAccepted = (moved: BookingCreated) => {
+    const qs = new URLSearchParams({ token: moved.manageToken, done: "1" });
+    if (embedded) qs.set("embed", "1");
+    const path = `/booking/${encodeURIComponent(moved.uid)}`;
+    navigate(`${publicHref(publicPath(config?.organisationSlug ?? "", path), embedded)}?${qs}`);
+  };
 
   // What sits under the perforation, per state.
   let stub: ReactNode = null;
@@ -219,12 +239,15 @@ function ManageView({
         </p>
       </>
     );
-  } else if (active && (celebrate || justRequested)) {
+  } else if (active && (celebrate || justRequested || (proposal && changeable))) {
     stub = (
       <>
         {celebrate && <CalendarTiles booking={b} uid={uid} token={token} manageUrl={manageUrl} />}
         {changeable ? (
-          <ChangeLine reschedulePath={reschedulePath} onCancel={() => setCancelling(true)} />
+          <ChangeLine
+            reschedulePath={proposal ? null : reschedulePath}
+            onCancel={() => setCancelling(true)}
+          />
         ) : (
           <p className="pp-change-line">{t("pp.change.tooLate", { host })}</p>
         )}
@@ -293,10 +316,27 @@ function ManageView({
             {capFirst(
               invited
                 ? t("attendees.invitedBy", { name: b.addedByName ?? host, email: b.attendee.email })
-                : t(`pp.text.${view}`, { email: b.attendee.email, host }),
+                : proposal
+                  ? t(`proposals.guest.text.${view}`, { host })
+                  : t(`pp.text.${view}`, { email: b.attendee.email, host }),
             )}
           </p>
         </header>
+
+        {proposal && (
+          <ProposalCard
+            proposal={proposal}
+            uid={uid}
+            token={token}
+            host={host}
+            zone={zone}
+            hour12={hour12}
+            pending={view === "pending"}
+            reschedulePath={reschedulePath}
+            onAccepted={onAccepted}
+            onChanged={onChanged}
+          />
+        )}
 
         <div className={`pp-ticket-wrap${celebrate ? " celebrate" : ""}`}>
           {celebrate && <span className="pp-glow" aria-hidden="true" />}
