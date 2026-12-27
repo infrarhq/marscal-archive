@@ -6,6 +6,11 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- The website and the app also serve the logo as `favicon.ico`, for browsers and services that do not
+  read SVG icons. The address answered with an error before.
+
 ## [0.4.2] - 2026-12-25
 
 ### Fixed

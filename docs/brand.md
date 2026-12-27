@@ -85,7 +85,8 @@ The wordmarks are drawn artwork, not text: never retype them.
 - App branding uses the shared `Wordmark` component, including sign in, the
   application shell and public booking footers. The landing build copies the
   same assets for the English site and privacy page. Both use the
-  small symbol as their favicon. Notifications use
+  small symbol as their favicon: `favicon.svg`, and `favicon.ico` (16 to 48 px) for clients that do
+  not read SVG. Notifications use
   `logo-email.png`, a PNG of the horizontal artwork for email client support; `apple-touch-icon.png`
   is the home screen icon. Regenerate PNGs from the SVGs when artwork changes.
 - Light theme: neutral/50 canvas, white (neutral/0) sheet and surfaces,
