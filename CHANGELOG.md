@@ -6,6 +6,8 @@ contain breaking changes.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-27
+
 ### Fixed
 
 - The website and the app also serve the logo as `favicon.ico`, for browsers and services that do not
@@ -179,6 +181,7 @@ First open source release.
 - Dedicated deployments for one organisation, and a shared service for many with row level security.
 - Docker Compose package and Helm chart.
 
+[0.4.3]: https://github.com/infrarhq/marscal/releases/tag/v0.4.3
 [0.4.2]: https://github.com/infrarhq/marscal/releases/tag/v0.4.2
 [0.4.1]: https://github.com/infrarhq/marscal/releases/tag/v0.4.1
 [0.4.0]: https://github.com/infrarhq/marscal/releases/tag/v0.4.0
