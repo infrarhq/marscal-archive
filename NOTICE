@@ -5,9 +5,10 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 The Apache License does not grant permission to use the trade names, trademarks
 or logos of the licensor. The Marscal and Infrar names, and the artwork in
-apps/web/public/brand and apps/web/public/favicon.svg, identify the original
-product. You may keep them in an unmodified installation. Replace them if you
-distribute a modified version under your own name.
+apps/web/public/brand, apps/web/public/favicon.svg and
+apps/web/public/favicon.ico, identify the original product. You may keep them in
+an unmodified installation. Replace them if you distribute a modified version
+under your own name.
 
 The logos in apps/web/src/components/apps are trademarks of Anthropic, PBC and
 OpenAI. They identify the apps that people connect and are not covered by the

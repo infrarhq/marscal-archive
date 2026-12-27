@@ -231,6 +231,7 @@ async function build() {
     .update(await readFile(join(feedbackWidget, "infrar-feedback.iife.js")))
     .update(await readFile(join(feedbackWidget, "infrar-feedback.css")))
     .update(await readFile(join(brandPublic, "favicon.svg")))
+    .update(await readFile(join(brandPublic, "favicon.ico")))
     .update(await readFile(join(brandPublic, "brand/symbol.svg")))
     .digest("hex")
     .slice(0, 12);
@@ -249,6 +250,7 @@ async function build() {
   // inline style, so the widget loads this file instead of its built-in copy).
   if (FEEDBACK) await cp(feedbackWidget, join(out, "assets/infrar-feedback"), { recursive: true });
   await cp(join(brandPublic, "favicon.svg"), join(out, "favicon.svg"));
+  await cp(join(brandPublic, "favicon.ico"), join(out, "favicon.ico"));
   await cp(join(brandPublic, "brand"), join(out, "assets/brand"), { recursive: true });
   await writeFile(
     join(out, "robots.txt"),
@@ -269,6 +271,7 @@ if (process.argv.includes("--serve")) {
     ".css": "text/css",
     ".js": "text/javascript",
     ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
     ".png": "image/png",
     ".woff2": "font/woff2",
     ".xml": "application/xml",
