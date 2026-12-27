@@ -1,6 +1,8 @@
 import {
+  AcceptProposal,
   BookingCreated,
   BookingRequest,
+  DeclineProposal,
   PublicAddAttendee,
   PublicBooking,
   PublicEventType,
@@ -230,7 +232,8 @@ export async function publicRoutes(
                 CASE WHEN e.id IS NULL THEN NULL
                      WHEN e.team_id IS NULL THEN public_path('/' || ou.username)
                      ELSE public_path('/team/' || t.slug) END AS "ownerPath",
-                (b.start_at - make_interval(mins => COALESCE(e.minimum_cancel_notice_minutes, 0))) > now() AS "canChange",
+                (b.start_at > now() AND (b.start_at - make_interval(mins => COALESCE(e.minimum_cancel_notice_minutes, 0)) > now()
+                 OR EXISTS (SELECT 1 FROM booking_proposals p WHERE p.booking_id = b.id AND p.status = 'open' AND p.expires_at > now()))) AS "canChange",
                 json_build_object('name', a.name, 'email', a.email, 'timezone', a.timezone, 'cancelled', a.cancelled_at IS NOT NULL,
                                   'added', a.added_by IS NOT NULL) AS attendee,
                 CASE WHEN a.added_by IS NULL THEN NULL
@@ -266,6 +269,10 @@ export async function publicRoutes(
       if (!b) throw notFound("Booking");
       return {
         ...b,
+        proposal:
+          b.attendee.added || b.attendee.cancelled
+            ? null
+            : await bookings.offerFor(access.bookingId),
         location: guestLocation(b.location, b.status, b.attendee.cancelled),
         ...(await organisationBrand(db, config)),
       };
@@ -326,6 +333,31 @@ export async function publicRoutes(
       await bookings.cancelAsAttendee(req.params.uid, req.body.token, req.body.reason, {
         series: req.body.series,
       });
+      return reply.code(204).send();
+    },
+  );
+
+  app.post(
+    "/api/public/bookings/:uid/proposal/accept",
+    {
+      schema: {
+        params: T.Object({ uid: T.String() }),
+        body: AcceptProposal,
+        response: { 200: BookingCreated },
+      },
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+    },
+    async (req) => bookings.acceptOffer(req.params.uid, req.body.token, req.body.start),
+  );
+
+  app.post(
+    "/api/public/bookings/:uid/proposal/decline",
+    {
+      schema: { params: T.Object({ uid: T.String() }), body: DeclineProposal },
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+    },
+    async (req, reply) => {
+      await bookings.declineOffer(req.params.uid, req.body.token, req.body.message);
       return reply.code(204).send();
     },
   );

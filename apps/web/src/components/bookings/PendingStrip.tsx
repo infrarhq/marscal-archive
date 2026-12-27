@@ -4,7 +4,7 @@ import { useId } from "react";
 import { plural, useT } from "../../i18n";
 import { timeFormat } from "../../lib/time";
 import { Badge, Button } from "../ui";
-import { activeAttendees, capitalize, locationName } from "./format";
+import { activeAttendees, capitalize, hasOpenOffer, locationName } from "./format";
 
 /** At most this many requests show in the strip; View all opens the tab. */
 const MAX_SHOWN = 3;
@@ -79,7 +79,7 @@ export function PendingStrip({
                     ? people.map((a) => a.name).join(", ")
                     : t("bookings.noAttendees")}
                   {" · "}
-                  {locationName(t, b)}
+                  {hasOpenOffer(b) ? t("proposals.status.row") : locationName(t, b)}
                 </span>
               </span>
               <span className="bk-strip-actions">

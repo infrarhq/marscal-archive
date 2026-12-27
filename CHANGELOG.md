@@ -6,6 +6,14 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- **Reschedule** on a booking now lets the host propose up to three times. The guest can accept
+  one, pick another time or decline, and the meeting stays where it is until they answer. Letting
+  the guest choose from the booking page is still there. Not for seated events or series.
+- Requests that wait for confirmation can be answered with **Propose new time**, next to accept
+  and reject. A time the guest accepts is confirmed right away.
+
 ## [0.4.3] - 2026-12-27
 
 ### Fixed

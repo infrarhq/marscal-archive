@@ -18,7 +18,7 @@ import {
 import { activeAttendees, capitalize, guestList, locationName } from "./format";
 
 /** Host actions that close a booking and email the guests. */
-export type ReasonAction = "reject" | "cancel" | "request-reschedule";
+export type ReasonAction = "reject" | "cancel";
 
 const MAX_REASON = 1000;
 
@@ -71,7 +71,7 @@ export function BookingSummary({ booking: b }: { booking: Booking }) {
 }
 
 /**
- * Cancel, reject or ask for a new time. Names the meeting and everyone who is
+ * Cancel or reject. Names the meeting and everyone who is
  * emailed. These go through the job outbox and cannot be undone, so the
  * success toast never offers Undo.
  */
@@ -106,13 +106,7 @@ export function BookingActionDialog({
     });
     if (ok) {
       toast(
-        t(
-          action === "reject"
-            ? "bookings.toast.rejected"
-            : action === "cancel"
-              ? "bookings.toast.cancelled"
-              : "bookings.toast.rescheduleRequested",
-        ),
+        t(action === "reject" ? "bookings.toast.rejected" : "bookings.toast.cancelled"),
         "success",
       );
       onDone();
@@ -124,11 +118,7 @@ export function BookingActionDialog({
       ? t("bookings.notify.none")
       : plural(
           t,
-          action === "reject"
-            ? "bookings.notify.rejected"
-            : action === "cancel"
-              ? "bookings.notify.cancelled"
-              : "bookings.notify.reschedule",
+          action === "reject" ? "bookings.notify.rejected" : "bookings.notify.cancelled",
           count,
           { names },
         );
@@ -148,37 +138,23 @@ export function BookingActionDialog({
           dismiss: t("bookings.keep"),
           confirm: busy ? t("bookings.cancel.busy") : t("bookings.action.cancel"),
         }
-      : action === "reject"
-        ? {
-            title: t("bookings.reject.title"),
-            description: t("bookings.reject.description", { title, names: lead }),
-            consequences: [
-              { icon: "mail" as const, text: notify },
-              { icon: "info" as const, text: t("bookings.reject.final") },
-            ],
-            label: t("bookings.reject.label"),
-            hint: t("bookings.reject.hint"),
-            dismiss: t("bookings.goBack"),
-            confirm: busy ? t("bookings.reject.busy") : t("bookings.reject.confirm"),
-          }
-        : {
-            title: t("bookings.reschedule.title"),
-            description: t("bookings.reschedule.description", { title, names: lead }),
-            consequences: [
-              { icon: "calendar" as const, text: t("bookings.reschedule.released") },
-              { icon: "mail" as const, text: notify },
-              { icon: "info" as const, text: t("bookings.reschedule.final") },
-            ],
-            label: t("bookings.reschedule.label"),
-            hint: t("bookings.reschedule.hint"),
-            dismiss: t("bookings.keep"),
-            confirm: busy ? t("bookings.reschedule.busy") : t("bookings.reschedule.confirm"),
-          };
+      : {
+          title: t("bookings.reject.title"),
+          description: t("bookings.reject.description", { title, names: lead }),
+          consequences: [
+            { icon: "mail" as const, text: notify },
+            { icon: "info" as const, text: t("bookings.reject.final") },
+          ],
+          label: t("bookings.reject.label"),
+          hint: t("bookings.reject.hint"),
+          dismiss: t("bookings.goBack"),
+          confirm: busy ? t("bookings.reject.busy") : t("bookings.reject.confirm"),
+        };
 
   return (
     <Dialog
       size="md"
-      tone={action === "request-reschedule" ? "default" : "danger"}
+      tone="danger"
       title={copy.title}
       description={copy.description}
       onClose={onClose}
@@ -188,11 +164,7 @@ export function BookingActionDialog({
           <Button onClick={onClose} disabled={busy}>
             {copy.dismiss}
           </Button>
-          <Button
-            variant={action === "request-reschedule" ? "primary" : "destructive"}
-            loading={busy}
-            onClick={() => void submit()}
-          >
+          <Button variant="destructive" loading={busy} onClick={() => void submit()}>
             {copy.confirm}
           </Button>
         </>

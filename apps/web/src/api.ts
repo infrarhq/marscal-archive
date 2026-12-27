@@ -1,4 +1,5 @@
 import type {
+  AcceptProposal,
   AddAttendee,
   AdminUser,
   AdminUserUpdate,
@@ -31,6 +32,7 @@ import type {
   ConnectedApp,
   ConnectedApps,
   ConnectedAppUpdate,
+  DeclineProposal,
   EmailLoginResult,
   EmailLoginStart,
   EmailLoginVerify,
@@ -57,6 +59,7 @@ import type {
   Passkey,
   PasskeyCreated,
   PasskeyRename,
+  ProposeTimes,
   PublicAddAttendee,
   PublicBooking,
   PublicEventType,
@@ -276,6 +279,14 @@ export const api = {
   ) => post<void>(`/api/bookings/${uid}/${action}`, reason ? { reason } : {}),
   changeMeetingLink: (uid: string, input: ChangeMeetingLink) =>
     post<void>(`/api/bookings/${enc(uid)}/meeting-link`, input),
+  proposalSlots: (uid: string, start: string, end: string) =>
+    get<SlotsResponse>(`/api/bookings/${enc(uid)}/proposal/slots?${qs({ start, end })}`),
+  proposeTimes: (uid: string, b: ProposeTimes) =>
+    post<void>(`/api/bookings/${enc(uid)}/proposal`, {
+      starts: b.starts,
+      ...(b.message ? { message: b.message } : {}),
+    }),
+  withdrawProposal: (uid: string) => del(`/api/bookings/${enc(uid)}/proposal`),
   addBookingAttendee: (uid: string, b: AddAttendee) =>
     post<void>(`/api/bookings/${enc(uid)}/attendees`, b),
   removeBookingAttendee: (uid: string, attendeeId: string, series = false) =>
@@ -354,6 +365,10 @@ export const api = {
       ...(opts.reason ? { reason: opts.reason } : {}),
       ...(opts.series ? { series: true } : {}),
     }),
+  acceptProposal: (uid: string, b: AcceptProposal) =>
+    post<BookingCreated>(`/api/public/bookings/${enc(uid)}/proposal/accept`, b),
+  declineProposal: (uid: string, b: DeclineProposal) =>
+    post<void>(`/api/public/bookings/${enc(uid)}/proposal/decline`, b),
   addPublicAttendee: (uid: string, b: PublicAddAttendee) =>
     post<void>(`/api/public/bookings/${enc(uid)}/attendees`, b),
   removePublicAttendee: (uid: string, b: PublicRemoveAttendee) =>

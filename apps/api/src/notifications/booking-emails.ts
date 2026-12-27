@@ -7,6 +7,7 @@ import {
   activeAttendees,
   type BookingDetails,
   type PersonDetails,
+  type ProposalDetails,
 } from "./booking-details.js";
 import {
   type EmailAction,
@@ -32,13 +33,29 @@ export type BookingEventType =
   | "seat_cancelled"
   | "reschedule_requested"
   | "attendee_added"
-  | "attendee_removed";
+  | "attendee_removed"
+  | "times_proposed"
+  | "proposal_declined"
+  | "proposal_expired";
 
 export function formatWhen(start: Date, end: Date, zone: string, timeFormat: 12 | 24 = 24): string {
   const s = DateTime.fromJSDate(start, { zone });
   const e = DateTime.fromJSDate(end, { zone });
   const time = timeFormat === 12 ? "h:mm a" : "HH:mm";
   return `${s.toFormat("cccc d LLLL yyyy")}, ${s.toFormat(time)} → ${e.toFormat(time)} (${zone})`;
+}
+
+/** The offered times, one for each line, in the reader's time zone. */
+function proposedTimes(p: ProposalDetails, zone: string, timeFormat: 12 | 24 = 24): string[] {
+  const time = timeFormat === 12 ? "h:mm a" : "HH:mm";
+  return p.starts.map((start) => {
+    const s = DateTime.fromJSDate(start, { zone });
+    const range = t("time_range", {
+      start: s.toFormat(time),
+      end: s.plus({ minutes: p.durationMinutes }).toFormat(time),
+    });
+    return `${s.toFormat("cccc d LLLL")}, ${range}`;
+  });
 }
 
 export function manageUrl(ctx: EmailContext, b: BookingDetails, a: AttendeeDetails): string {
@@ -190,6 +207,8 @@ export function bookingEmails(
     attendeeId?: string;
     reason?: string;
     by?: "attendee" | "host" | "system" | "self";
+    offerFor?: "booking" | "request";
+    proposal?: ProposalDetails;
   },
   b: BookingDetails,
 ): MailMessage[] {
@@ -224,6 +243,7 @@ export function bookingEmails(
     status: StatusKey,
     people: { hosts: string; guests: string; with: string },
     extra: TicketItem[],
+    first: TicketItem[] = [],
   ): EmailTicket => {
     const live = status === "confirmed" || status === "pending";
     const duration = formatDuration(b.startAt, b.endAt);
@@ -249,7 +269,7 @@ export function bookingEmails(
       status: { label: t(`status_${status}` as MessageKey), tone: STATUS_TONE[status] },
       struck: !live,
       when: whenParts(b, viewer.timezone, viewer.timeFormat),
-      items: [where, who, ...extra].filter((x): x is TicketItem => !!x),
+      items: [...first, where, who, ...extra].filter((x): x is TicketItem => !!x),
     };
   };
 
@@ -269,8 +289,9 @@ export function bookingEmails(
     opts: {
       intro?: string;
       ics?: "REQUEST" | "CANCEL";
-      action?: "manage" | "pick" | "rebook" | "join";
+      action?: "manage" | "pick" | "rebook" | "join" | "choose";
       status?: StatusKey;
+      proposal?: ProposalDetails;
     } = {},
   ) => {
     const status = opts.status ?? STATUS_OF[b.status];
@@ -290,6 +311,8 @@ export function bookingEmails(
         action = { label: t("action_add_calendar"), url: icsUrl(ctx, b, a) };
         links.push(manage);
       } else action = manage;
+    } else if (opts.action === "choose") {
+      action = { label: t("action_choose"), url: manage.url };
     } else if (opts.action === "pick" && bookingPage && !a.addedBy)
       action = { label: t("action_pick_time"), url: bookingPage };
     else if (opts.action === "rebook" && bookingPage && !a.addedBy)
@@ -300,10 +323,15 @@ export function bookingEmails(
         title: subjectVars.title,
         page: hostOf(bookingPage ?? ctx.publicUrl),
       }),
-      opts.action === "manage" || opts.action === "join" ? t("why_private") : "",
+      opts.action && ["manage", "join", "choose"].includes(opts.action) ? t("why_private") : "",
     ]
       .filter(Boolean)
       .join(" ");
+    const offer = opts.proposal;
+    const times = offer ? proposedTimes(offer, a.timezone) : [];
+    const answerBy = offer
+      ? DateTime.fromJSDate(offer.expiresAt, { zone: a.timezone }).toFormat("cccc d LLLL, HH:mm")
+      : "";
     const { html, text } = renderEmail(ctx, {
       heading: t(heading, {
         host: organizer?.name ?? "",
@@ -311,13 +339,31 @@ export function bookingEmails(
         inviter: a.addedByName ?? organizer?.name ?? "",
       }),
       intro: sentences(opts.intro, linkIsLate && t("link_late_guest")),
-      rows: [...detailRows(b, a, [a]), ...reasonRow()],
+      rows: [
+        ...(offer
+          ? ([
+              [t("label_proposed"), `${times.join("; ")} (${a.timezone})`],
+              [t("label_answer_by"), answerBy],
+              ...(offer.message ? [[t("label_message"), offer.message]] : []),
+            ] as [string, string][])
+          : []),
+        ...detailRows(b, a, [a]),
+        ...reasonRow(),
+      ],
       ticket: ticket(
         a,
         "attendee",
         status,
         { hosts: hostNames, guests: t("you", { name: a.name }), with: hostNames },
         reasonItem(),
+        offer && [
+          {
+            label: t("label_proposed"),
+            value: times.join("\n"),
+            detail: `${t("label_answer_by")} ${answerBy}`,
+          },
+          ...(offer.message ? [{ label: t("label_message"), value: offer.message }] : []),
+        ],
       ),
       action,
       links,
@@ -347,6 +393,8 @@ export function bookingEmails(
       attendee?: AttendeeDetails;
       intro?: (ics: boolean) => string | undefined;
       ics?: "REQUEST" | "CANCEL";
+      /** What the guest wrote with their answer. */
+      message?: string;
     } = {},
   ) => {
     const subjectAttendee =
@@ -375,6 +423,7 @@ export function bookingEmails(
           : []),
         ...reasonItem(),
       ];
+      const message = opts.message || undefined;
       const { html, text } = renderEmail(ctx, {
         heading: t(heading, {
           attendee: subjectAttendee?.name ?? "",
@@ -385,6 +434,7 @@ export function bookingEmails(
           linkIsLate && t("link_late_host", { provider: provider ?? "" }),
         ),
         rows: [
+          ...(message ? ([[t("label_message"), message]] as [string, string][]) : []),
           ...detailRows(b, h, attendees),
           ...(subjectAttendee
             ? ([[t("label_email"), subjectAttendee.email]] as [string, string][])
@@ -407,6 +457,7 @@ export function bookingEmails(
             with: guestNames,
           },
           extra,
+          message ? [{ label: t("label_message"), value: message }] : [],
         ),
         action: { label: t("action_open"), url: dashboard },
         aside: subjectAttendee ? t("reply_to", { name: subjectAttendee.name }) : undefined,
@@ -528,13 +579,47 @@ export function bookingEmails(
       });
       break;
     case "rescheduled":
+      // For the guest of a request this is the confirmation they were waiting for.
       for (const a of attendees)
-        toAttendee(a, "rescheduled_subject", "rescheduled_heading", {
-          intro: t("rescheduled_body"),
-          ics: "REQUEST",
-          action: "manage",
-        });
-      toHosts("rescheduled_subject", "rescheduled_heading", { ics: "REQUEST" });
+        if (event.offerFor === "request")
+          toAttendee(a, "confirmed_subject", "confirmed_heading", {
+            intro: t("booked_body"),
+            ics: "REQUEST",
+            action: "manage",
+          });
+        else
+          toAttendee(a, "rescheduled_subject", "rescheduled_heading", {
+            intro: t("rescheduled_body"),
+            ics: "REQUEST",
+            action: "manage",
+          });
+      toHosts(
+        "rescheduled_subject",
+        event.offerFor ? "proposal_accepted_heading" : "rescheduled_heading",
+        { attendee: attendees.find((a) => !a.addedBy), ics: "REQUEST" },
+      );
+      break;
+    case "times_proposed":
+      // Only the guest who booked can answer. Added people hear about it once the time changes.
+      for (const a of attendees.filter((x) => !x.addedBy))
+        toAttendee(
+          a,
+          "proposal_subject",
+          event.proposal?.starts.length === 1 ? "proposal_heading_one" : "proposal_heading_other",
+          {
+            intro: t(b.status === "pending" ? "proposal_body_request" : "proposal_body_booking"),
+            action: "choose",
+            proposal: event.proposal,
+          },
+        );
+      break;
+    case "proposal_declined":
+    case "proposal_expired":
+      toHosts(`${event.type}_subject`, `${event.type}_heading`, {
+        attendee: attendees.find((a) => !a.addedBy),
+        intro: () => t(b.status === "pending" ? "proposal_kept_request" : "proposal_kept_booking"),
+        message: event.proposal?.reply,
+      });
       break;
     case "confirmed":
       for (const a of attendees)

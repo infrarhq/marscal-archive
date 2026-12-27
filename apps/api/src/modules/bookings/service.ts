@@ -7,6 +7,8 @@ import {
   type Location,
   MAX_ADDED_ATTENDEES,
   meetingLinkUrl,
+  type ProposeTimes,
+  type PublicBooking,
   type Question,
   type Recurrence,
   type ResolvedLocation,
@@ -31,8 +33,23 @@ import type { Config } from "../../config.js";
 import { type Db, type Queryable, withTx } from "../../db/pool.js";
 import { enqueue } from "../../jobs/queue.js";
 import { manageToken, newUid, sha256 } from "../../lib/crypto.js";
-import { badRequest, conflict, forbidden, notFound, PG, pgCode } from "../../lib/errors.js";
+import {
+  badRequest,
+  conflict,
+  forbidden,
+  HttpError,
+  notFound,
+  PG,
+  pgCode,
+} from "../../lib/errors.js";
 import type { Notifier } from "./notifier.js";
+import {
+  closeProposal,
+  type OpenProposal,
+  openProposal,
+  proposalExpiry,
+  withdrawProposal,
+} from "./proposals.js";
 import { validateResponses } from "./validation.js";
 
 /** Extra busy time from outside marscal's own bookings (connected calendars). */
@@ -92,6 +109,8 @@ interface LockedAttendee {
   minimum_cancel_notice_minutes: number | null;
   added_by: "host" | "attendee" | null;
   guests_can_add_attendees: boolean | null;
+  /** The host is asking for another time, so it is not too late to answer. */
+  has_offer: boolean;
 }
 
 export interface MeetingLinkJob {
@@ -112,6 +131,15 @@ interface HostBooking {
   recurrence_id: string | null;
   seats_total: number | null;
   team_id: string | null;
+  event_type_id: string | null;
+}
+
+/** A guest's reservation that is being replaced. */
+interface Move {
+  previous: LockedAttendee;
+  released: string | undefined;
+  /** The new time comes from the host, who therefore has nothing left to confirm. */
+  offered?: boolean;
 }
 
 type NewAttendee = Omit<AddAttendee, "series">;
@@ -148,12 +176,16 @@ const seriesOnSeats = () =>
     "On seated bookings, add or remove people one occurrence at a time",
   );
 
+const offerClosed = () => conflict("proposal_closed", "These times are no longer on offer");
+
 export const MAX_SLOT_RANGE_DAYS = 62;
 
 const LOCK_ATTENDEE_SQL = `
   SELECT a.id AS attendee_id, b.id AS booking_id, b.uid, b.status, b.start_at, b.event_type_id, b.ical_uid, b.ical_sequence,
          b.seats_total, a.recurrence_id, a.name, a.email, a.timezone, a.notes, a.responses,
-         e.minimum_cancel_notice_minutes, a.added_by, e.guests_can_add_attendees
+         e.minimum_cancel_notice_minutes, a.added_by, e.guests_can_add_attendees,
+         EXISTS (SELECT 1 FROM booking_proposals p
+                  WHERE p.booking_id = b.id AND p.status = 'open' AND p.expires_at > now()) AS has_offer
     FROM bookings b
     JOIN booking_attendees a ON a.booking_id = b.id AND a.cancelled_at IS NULL
     LEFT JOIN event_types e ON e.id = b.event_type_id`;
@@ -431,17 +463,53 @@ export class BookingService {
     return { ...event.rules, durationMinutes: duration };
   }
 
+  private async loadRules(q: Queryable, eventTypeId: string, durationMinutes: number | undefined) {
+    const { event, hosts } = await this.loadEvent(q, eventTypeId);
+    return { event, hosts, rules: this.rulesFor(event, durationMinutes) };
+  }
+
+  /**
+   * The same for times a host offers on a booking: the pooled host it already has, and no minimum
+   * notice, which protects hosts from guests.
+   */
+  private async loadOffer(
+    q: Queryable,
+    bookingId: string,
+    eventTypeId: string,
+    durationMinutes: number | undefined,
+  ) {
+    const { event, hosts, rules } = await this.loadRules(q, eventTypeId, durationMinutes);
+    const { rows } = await q.query<{ user_id: string }>(
+      "SELECT user_id FROM booking_hosts WHERE booking_id = $1",
+      [bookingId],
+    );
+    const current = new Set(rows.map((r) => r.user_id));
+    const same = hosts.filter((h) => h.role === "fixed" || current.has(h.userId));
+    // Somebody else from the pool takes over when that host no longer hosts the event.
+    const lostPool =
+      hosts.some((h) => h.role === "pooled") && !same.some((h) => h.role === "pooled");
+    return {
+      event,
+      hosts: lostPool ? hosts : same,
+      rules: { ...rules, minimumNoticeMinutes: 0 },
+    };
+  }
+
   // ── Availability ────────────────────────────────────────────────────────
+
+  private checkRange(range: Interval): void {
+    if (!(range.end > range.start)) throw badRequest("invalid_range", "end must be after start");
+    if (range.end - range.start > MAX_SLOT_RANGE_DAYS * DAY) {
+      throw badRequest("range_too_large", `Ask for at most ${MAX_SLOT_RANGE_DAYS} days at a time`);
+    }
+  }
 
   async slots(
     eventTypeId: string,
     range: Interval,
     opts: { durationMinutes?: number; now?: number } = {},
   ): Promise<Slot[]> {
-    if (!(range.end > range.start)) throw badRequest("invalid_range", "end must be after start");
-    if (range.end - range.start > MAX_SLOT_RANGE_DAYS * DAY) {
-      throw badRequest("range_too_large", `Ask for at most ${MAX_SLOT_RANGE_DAYS} days at a time`);
-    }
+    this.checkRange(range);
     const now = opts.now ?? Date.now();
     const { event, hosts } = await this.loadEvent(this.db, eventTypeId);
     const rules = this.rulesFor(event, opts.durationMinutes);
@@ -467,7 +535,7 @@ export class BookingService {
     req: BookingRequest,
     now: number,
     external: Map<string, Interval[]>,
-    moved?: { previous: LockedAttendee; released: string | undefined },
+    moved?: Move,
   ): Promise<BookingCreated> {
     const firstStart = Date.parse(req.start);
     if (Number.isNaN(firstStart))
@@ -487,8 +555,9 @@ export class BookingService {
         throw badRequest("reschedule_series", "Reschedule one occurrence at a time");
     }
 
-    const { event, hosts } = await this.loadEvent(tx, req.eventTypeId);
-    const rules = this.rulesFor(event, req.durationMinutes);
+    const { event, hosts, rules } = moved?.offered
+      ? await this.loadOffer(tx, moved.previous.booking_id, req.eventTypeId, req.durationMinutes)
+      : await this.loadRules(tx, req.eventTypeId, req.durationMinutes);
     const attendee: AttendeeInput = req.attendee
       ? req.attendee
       : {
@@ -574,6 +643,7 @@ export class BookingService {
           icalUid: keepIdentity ? previous?.ical_uid : undefined,
           icalSequence: keepIdentity ? (previous?.ical_sequence ?? 0) + 2 : 0,
           rescheduledFrom: released ?? null,
+          confirmed: moved?.offered ?? false,
         }),
       );
     }
@@ -602,6 +672,9 @@ export class BookingService {
           type: "rescheduled",
           bookingId: c.bookingId,
           previousBookingId: released,
+          ...(moved?.offered
+            ? { offerFor: moved.previous.status === "pending" ? "request" : "booking" }
+            : {}),
         });
       else await this.notifier.notify(tx, { type: "created", bookingId: c.bookingId });
     }
@@ -886,12 +959,14 @@ export class BookingService {
       icalUid: string | undefined;
       icalSequence: number;
       rescheduledFrom: string | null;
+      confirmed: boolean;
     },
   ): Promise<Created> {
     const organizerId = p.hostIds[0] as string;
     const organizer = p.hosts.find((h) => h.userId === organizerId);
     const uid = newUid();
-    const status: BookingStatus = p.event.requiresConfirmation ? "pending" : "accepted";
+    const status: BookingStatus =
+      p.event.requiresConfirmation && !p.confirmed ? "pending" : "accepted";
     const { rows } = await tx.query<{ id: string }>(
       `INSERT INTO bookings (uid, event_type_id, title, start_at, end_at, status, location, ical_uid, ical_sequence,
               seats_total, recurrence_id, rescheduled_from)
@@ -1030,6 +1105,7 @@ export class BookingService {
       throw conflict("booking_closed", "This booking is no longer active");
     if (
       opts.checkNotice !== false &&
+      !a.has_offer &&
       a.minimum_cancel_notice_minutes &&
       a.start_at.getTime() - now < a.minimum_cancel_notice_minutes * MINUTE
     ) {
@@ -1204,6 +1280,7 @@ export class BookingService {
           "UPDATE bookings SET status = 'accepted', ical_sequence = ical_sequence + 1, updated_at = now() WHERE id = $1",
           [b.id],
         );
+        await withdrawProposal(tx, b.id);
         await this.notifier.notify(tx, { type: "confirmed", bookingId: b.id });
         return;
       }
@@ -1224,6 +1301,214 @@ export class BookingService {
         await this.notifier.notify(tx, { type: "reschedule_requested", bookingId: b.id, reason });
       else
         await this.notifier.notify(tx, { type: "cancelled", bookingId: b.id, by: "host", reason });
+    });
+  }
+
+  // ── New times offered by hosts ──────────────────────────────────────────
+
+  /** Whether a booking can get new times: one open meeting of one guest, still to come. */
+  private offerable(b: HostBooking, now: number): string {
+    if (b.status !== "pending" && b.status !== "accepted")
+      throw conflict("booking_closed", "This booking is no longer active");
+    if (b.start_at.getTime() <= now)
+      throw conflict("booking_started", "This meeting has already started");
+    if (!b.event_type_id || b.seats_total || b.recurrence_id)
+      throw badRequest(
+        "proposal_not_supported",
+        "New times can be proposed for single meetings, not for group events or series",
+      );
+    return b.event_type_id;
+  }
+
+  /** The length of the booking, or the event's own when that one is no longer offered. */
+  private async offerMinutes(q: Queryable, b: HostBooking, eventTypeId: string): Promise<number> {
+    const minutes = Math.round((b.end_at.getTime() - b.start_at.getTime()) / MINUTE);
+    const { event } = await this.loadEvent(q, eventTypeId);
+    return event.durationOptions.includes(minutes) ? minutes : event.rules.durationMinutes;
+  }
+
+  /** Times the host can offer for a booking. */
+  async proposalSlots(
+    uid: string,
+    user: { id: string; isAdmin: boolean },
+    range: Interval,
+    now = Date.now(),
+  ): Promise<Slot[]> {
+    this.checkRange(range);
+    const b = await this.lockAsHost(this.db, uid, user, false);
+    const eventTypeId = this.offerable(b, now);
+    const minutes = await this.offerMinutes(this.db, b, eventTypeId);
+    const { event, hosts, rules } = await this.loadOffer(this.db, b.id, eventTypeId, minutes);
+    const slots = computeSlots(
+      await this.slotQuery(this.db, event, hosts, rules, range, now, b.id),
+    );
+    return slots.filter((s) => s.start !== b.start_at.getTime());
+  }
+
+  /** Offers new times to the guest. A new offer replaces the one that is still open. */
+  async proposeTimes(
+    uid: string,
+    user: { id: string; isAdmin: boolean },
+    input: ProposeTimes,
+    now = Date.now(),
+  ): Promise<void> {
+    const starts = [...new Set(input.starts.map((s) => Date.parse(s)))].sort((a, b) => a - b);
+    if (starts.some(Number.isNaN))
+      throw badRequest("invalid_start", "starts must be ISO date-times");
+    const seen = await this.lockAsHost(this.db, uid, user, false);
+    const eventTypeId = this.offerable(seen, now);
+    const minutes = await this.offerMinutes(this.db, seen, eventTypeId);
+    const offer = await this.loadOffer(this.db, seen.id, eventTypeId, minutes);
+    const external = await this.prefetchBusy(offer.event, offer.hosts, minutes, starts);
+    await withTx(this.db, async (tx) => {
+      const b = await this.lockAsHost(tx, uid, user);
+      this.offerable(b, now);
+      if (starts.includes(b.start_at.getTime()))
+        throw badRequest("same_time", "Choose a time other than the current one");
+      const free = await this.freeStarts(tx, b.id, eventTypeId, minutes, starts, now, external);
+      if (free.size < starts.length)
+        throw conflict("slot_unavailable", "One of these times is no longer available");
+      await withdrawProposal(tx, b.id);
+      const expiresAt = new Date(proposalExpiry(now, b.start_at.getTime(), starts));
+      const { rows } = await tx.query<{ id: string }>(
+        `INSERT INTO booking_proposals (booking_id, proposed_by, starts, duration_minutes, message, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+        [
+          b.id,
+          user.id,
+          starts.map((s) => new Date(s)),
+          minutes,
+          input.message?.trim() ?? "",
+          expiresAt,
+        ],
+      );
+      const proposalId = rows[0]?.id as string;
+      await enqueue(tx, "booking.proposal_expire", { proposalId }, { runAt: expiresAt });
+      await this.notifier.notify(tx, { type: "times_proposed", bookingId: b.id, proposalId });
+    });
+  }
+
+  /** The host changed their mind: the booking simply stays as it is. */
+  async withdrawTimes(uid: string, user: { id: string; isAdmin: boolean }): Promise<void> {
+    await withTx(this.db, async (tx) => {
+      const b = await this.lockAsHost(tx, uid, user);
+      if (!(await withdrawProposal(tx, b.id))) throw offerClosed();
+    });
+  }
+
+  /** Which of these starts could be booked right now in place of the booking. */
+  private async freeStarts(
+    q: Queryable,
+    bookingId: string,
+    eventTypeId: string,
+    minutes: number,
+    starts: number[],
+    now: number,
+    external: Map<string, Interval[]>,
+  ): Promise<Set<number>> {
+    const { event, hosts, rules } = await this.loadOffer(q, bookingId, eventTypeId, minutes);
+    const free = new Set<number>();
+    for (const start of starts) {
+      const range = { start, end: start + 1 };
+      const query = await this.slotQuery(q, event, hosts, rules, range, now, bookingId, external);
+      if (findSlot(query, start)) free.add(start);
+    }
+    return free;
+  }
+
+  private async prefetchOffer(offer: OpenProposal, eventTypeId: string, starts: number[]) {
+    const { event, hosts } = await this.loadOffer(
+      this.db,
+      offer.booking_id,
+      eventTypeId,
+      offer.duration_minutes,
+    );
+    return this.prefetchBusy(event, hosts, offer.duration_minutes, starts);
+  }
+
+  /** What the guest sees of an open offer, with the times that somebody took meanwhile. */
+  async offerFor(bookingId: string, now = Date.now()): Promise<PublicBooking["proposal"]> {
+    const offer = await openProposal(this.db, bookingId);
+    if (!offer?.event_type_id) return null;
+    const starts = offer.starts.map((s) => s.getTime());
+    let free = new Set<number>();
+    try {
+      const external = await this.prefetchOffer(offer, offer.event_type_id, starts);
+      free = await this.freeStarts(
+        this.db,
+        bookingId,
+        offer.event_type_id,
+        offer.duration_minutes,
+        starts,
+        now,
+        external,
+      );
+    } catch (err) {
+      // The event stopped taking bookings, or this length. The booking itself is still there.
+      if (!(err instanceof HttpError)) throw err;
+    }
+    return {
+      starts: starts.map((s) => ({ start: new Date(s).toISOString(), available: free.has(s) })),
+      durationMinutes: offer.duration_minutes,
+      message: offer.message,
+      expiresAt: offer.expires_at.toISOString(),
+    };
+  }
+
+  /** The guest takes one of the offered times: the booking moves there, confirmed. */
+  async acceptOffer(
+    uid: string,
+    token: string,
+    startIso: string,
+    now = Date.now(),
+  ): Promise<BookingCreated> {
+    const start = Date.parse(startIso);
+    const access = await this.verifyToken(uid, token);
+    if (!access) throw notFound("Booking");
+    const seen = await openProposal(this.db, access.bookingId);
+    if (!seen?.event_type_id) throw offerClosed();
+    const external = await this.prefetchOffer(seen, seen.event_type_id, [start]);
+    return withTx(this.db, async (tx) => {
+      const previous = await this.lockAttendee(tx, uid, token, now);
+      const offer = await openProposal(tx, previous.booking_id, true);
+      if (!offer?.event_type_id || offer.id !== seen.id) throw offerClosed();
+      if (!offer.starts.some((s) => s.getTime() === start))
+        throw badRequest("invalid_start", "Choose one of the offered times");
+      await closeProposal(tx, offer.id, "accepted");
+      const released = await this.releaseForMove(tx, previous);
+      return this.bookInTransaction(
+        tx,
+        {
+          eventTypeId: offer.event_type_id,
+          start: new Date(start).toISOString(),
+          durationMinutes: offer.duration_minutes,
+          rescheduleUid: uid,
+          manageToken: token,
+        },
+        now,
+        external,
+        { previous, released, offered: true },
+      );
+    });
+  }
+
+  /** The guest wants none of the times: the booking stays as it is and the host decides. */
+  async declineOffer(
+    uid: string,
+    token: string,
+    message: string | undefined,
+    now = Date.now(),
+  ): Promise<void> {
+    await withTx(this.db, async (tx) => {
+      const a = await this.lockAttendee(tx, uid, token, now);
+      const offer = await openProposal(tx, a.booking_id, true);
+      if (!offer) throw offerClosed();
+      await closeProposal(tx, offer.id, "declined", message?.trim() ?? "");
+      await this.notifier.notify(tx, {
+        type: "proposal_declined",
+        bookingId: a.booking_id,
+        proposalId: offer.id,
+      });
     });
   }
 
@@ -1517,11 +1802,13 @@ export class BookingService {
     tx: Queryable,
     uid: string,
     user: { id: string; isAdmin: boolean },
+    lock = true,
   ): Promise<HostBooking> {
     const { rows } = await tx.query<HostBooking>(
-      `SELECT b.id, b.status, b.start_at, b.end_at, b.recurrence_id, b.seats_total, b.location, b.ical_sequence, b.link_change_id, e.team_id
+      `SELECT b.id, b.status, b.start_at, b.end_at, b.recurrence_id, b.seats_total, b.location, b.ical_sequence, b.link_change_id,
+              b.event_type_id, e.team_id
          FROM bookings b LEFT JOIN event_types e ON e.id = b.event_type_id
-        WHERE b.uid = $1 FOR UPDATE OF b`,
+        WHERE b.uid = $1 ${lock ? "FOR UPDATE OF b" : ""}`,
       [uid],
     );
     const b = rows[0];
@@ -1557,5 +1844,6 @@ export class BookingService {
       [bookingId, status, reason, by],
     );
     await q.query("UPDATE booking_hosts SET active = false WHERE booking_id = $1", [bookingId]);
+    await withdrawProposal(q, bookingId);
   }
 }

@@ -58,6 +58,31 @@ export function meetingLinkUrl(value: string): URL | null {
   }
 }
 
+/** A host offers at most this many times at once. */
+export const MAX_PROPOSED_TIMES = 3;
+
+/** New times a host offers for a booking. It keeps its own time until the guest takes one. */
+export const ProposeTimes = T.Object(
+  {
+    starts: T.Array(IsoDateTime, { minItems: 1, maxItems: MAX_PROPOSED_TIMES }),
+    message: T.Optional(T.String({ maxLength: 1000 })),
+  },
+  { additionalProperties: false },
+);
+export type ProposeTimes = Static<typeof ProposeTimes>;
+
+/** The newest offer of a booking, unless the guest took it or the host withdrew it. */
+export const BookingProposal = T.Object({
+  status: T.Union([T.Literal("open"), T.Literal("declined"), T.Literal("expired")]),
+  starts: T.Array(IsoDateTime),
+  durationMinutes: T.Integer(),
+  message: T.String(),
+  /** What the guest wrote when declining. */
+  reply: T.String(),
+  expiresAt: IsoDateTime,
+});
+export type BookingProposal = Static<typeof BookingProposal>;
+
 export const Booking = T.Object({
   uid: T.String(),
   title: T.String(),
@@ -71,6 +96,7 @@ export const Booking = T.Object({
   location: ResolvedLocation,
   icalSequence: T.Integer(),
   linkChange: Nullable(T.Union([T.Literal("pending"), T.Literal("failed")])),
+  proposal: Nullable(BookingProposal),
   hosts: T.Array(T.Object({ user: UserSummary, isOrganizer: T.Boolean() })),
   seatsTotal: Nullable(T.Integer()),
   recurrenceId: Nullable(Uuid),
@@ -249,6 +275,18 @@ export const BookingCreated = T.Object({
 });
 export type BookingCreated = Static<typeof BookingCreated>;
 
+export const AcceptProposal = T.Object(
+  { token: T.String(), start: IsoDateTime },
+  { additionalProperties: false },
+);
+export type AcceptProposal = Static<typeof AcceptProposal>;
+
+export const DeclineProposal = T.Object(
+  { token: T.String(), message: T.Optional(T.String({ maxLength: 1000 })) },
+  { additionalProperties: false },
+);
+export type DeclineProposal = Static<typeof DeclineProposal>;
+
 export const PublicBooking = T.Object({
   uid: T.String(),
   title: T.String(),
@@ -287,7 +325,19 @@ export const PublicBooking = T.Object({
   bookingPath: Nullable(T.String()),
   /** Public page of the host or team, for a link back. */
   ownerPath: Nullable(T.String()),
-  /** False once the event's minimum cancellation notice has passed. */
+  /** New times the host offers, only shown to the guest who booked and only while open. */
+  proposal: Nullable(
+    T.Object({
+      starts: T.Array(T.Object({ start: IsoDateTime, available: T.Boolean() })),
+      durationMinutes: T.Integer(),
+      message: T.String(),
+      expiresAt: IsoDateTime,
+    }),
+  ),
+  /**
+   * False once the event's minimum cancellation notice has passed. While the host offers
+   * other times, the notice does not apply.
+   */
   canChange: T.Boolean(),
   seatsTotal: Nullable(T.Integer()),
   series: T.Array(T.Object({ uid: T.String(), startAt: IsoDateTime, status: BookingStatus })),

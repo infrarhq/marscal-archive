@@ -27,9 +27,11 @@ import { type ReasonAction, TimeRange } from "./BookingDialogs";
 import {
   activeAttendees,
   answers,
+  canPropose,
   capitalize,
   durationMinutes,
   guestList,
+  hasOpenOffer,
   isLive,
   isOpen,
   isRescheduled,
@@ -40,6 +42,7 @@ import {
   statusBadge,
 } from "./format";
 import { MeetingLinkDialog } from "./MeetingLinkDialog";
+import { ProposalNote } from "./ProposalNote";
 
 interface Nav {
   position?: { index: number; total: number };
@@ -97,6 +100,7 @@ export function BookingInspector({
   accepting,
   onAccept,
   onAction,
+  onReschedule,
   onChanged,
   onClose,
 }: {
@@ -108,6 +112,8 @@ export function BookingInspector({
   accepting: boolean;
   onAccept: () => void;
   onAction: (action: ReasonAction) => void;
+  /** Find a new time with the guest. */
+  onReschedule: () => void;
   /** Refresh after a guest or link change. */
   onChanged: () => void;
   onClose: () => void;
@@ -193,6 +199,11 @@ export function BookingInspector({
             {t("bookings.action.accept")}
           </Button>
         )}
+        {upcoming && canPropose(b) && (
+          <Button size="sm" onClick={onReschedule}>
+            {t("proposals.open")}
+          </Button>
+        )}
         <span className="foot-end">
           <Button size="sm" variant="danger" onClick={() => onAction("reject")}>
             {t("bookings.action.reject")}
@@ -201,7 +212,7 @@ export function BookingInspector({
       </>
     ) : b.status === "accepted" && upcoming ? (
       <>
-        <Button size="sm" icon="refresh" onClick={() => onAction("request-reschedule")}>
+        <Button size="sm" icon="refresh" onClick={onReschedule}>
           {t("bookings.action.reschedule")}
         </Button>
         <span className="foot-end">
@@ -278,6 +289,7 @@ export function BookingInspector({
         </div>
 
         {b.status === "pending" &&
+          !(upcoming && hasOpenOffer(b)) &&
           (upcoming ? (
             <Alert
               tone="warning"
@@ -296,6 +308,8 @@ export function BookingInspector({
               {t("bookings.expired.body")}
             </Alert>
           ))}
+
+        {open && upcoming && <ProposalNote booking={b} onChanged={onChanged} />}
 
         {!open && (
           <Alert

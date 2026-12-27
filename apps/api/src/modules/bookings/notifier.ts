@@ -1,9 +1,22 @@
 import type { Queryable } from "../../db/pool.js";
 import { enqueue } from "../../jobs/queue.js";
 
-export type BookingEvent =
+/** A host's offer of new times. The booking itself does not change. */
+export interface ProposalEvent {
+  type: "times_proposed" | "proposal_declined" | "proposal_expired";
+  bookingId: string;
+  proposalId: string;
+}
+
+export type BookingChange =
   | { type: "created"; bookingId: string }
-  | { type: "rescheduled"; bookingId: string; previousBookingId: string }
+  | {
+      type: "rescheduled";
+      bookingId: string;
+      previousBookingId: string;
+      /** The guest took a time the host offered: for a booking, or for a request nobody had confirmed. */
+      offerFor?: "booking" | "request";
+    }
   | { type: "confirmed"; bookingId: string }
   | { type: "rejected"; bookingId: string; reason?: string }
   | { type: "cancelled"; bookingId: string; by: "attendee" | "host" | "system"; reason?: string }
@@ -18,6 +31,8 @@ export type BookingEvent =
       /** `self`: the added person left through their own link. */
       by: "host" | "attendee" | "self";
     };
+
+export type BookingEvent = BookingChange | ProposalEvent;
 
 /**
  * Side effects of a booking change. `notify` runs inside the booking's
