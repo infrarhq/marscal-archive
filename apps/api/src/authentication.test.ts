@@ -410,6 +410,7 @@ describe.skipIf(!dbUp)("email-first cloud organisation onboarding", () => {
     };
     const h = await createHarness({
       config: {
+        publicUrl: "https://marscal.test",
         oidc: undefined,
         cloud: {
           allowedEmails: ["owner@example.com"],
@@ -439,7 +440,20 @@ describe.skipIf(!dbUp)("email-first cloud organisation onboarding", () => {
         url: "/api/auth/email/verify",
         payload: { email: claims.email, code: latestCode() },
       });
-      const token = login.cookies.find((c) => c.name === "marscal_session")?.value ?? "missing";
+      const sessionFor = (response: typeof login) => {
+        const session = response.cookies.find((c) => c.name === "marscal_session");
+        if (!session) throw new Error("Missing session cookie");
+        const { httpOnly, sameSite, secure, path, maxAge } = session;
+        expect({ httpOnly, sameSite, secure, path, maxAge }).toEqual({
+          httpOnly: true,
+          sameSite: "Lax",
+          secure: true,
+          path: "/",
+          maxAge: 24 * 3600,
+        });
+        return session.value;
+      };
+      const token = sessionFor(login);
       const owner = client(h, token);
       expect((await owner("GET", "/api/me")).body.isAdmin).toBe(true);
       const data = await owner("POST", "/api/admin/authentication/draft", {
@@ -489,7 +503,7 @@ describe.skipIf(!dbUp)("email-first cloud organisation onboarding", () => {
           marscal_oidc: normal.cookies.find((c) => c.name === "marscal_oidc")?.value ?? "missing",
         },
       });
-      const newToken = signed.cookies.find((c) => c.name === "marscal_session")?.value ?? "missing";
+      const newToken = sessionFor(signed);
       expect((await client(h, newToken)("GET", "/api/me")).body).toMatchObject({
         isAdmin: true,
         authMethod: "email",

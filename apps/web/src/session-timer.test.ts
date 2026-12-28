@@ -12,16 +12,16 @@ describe("session timer", () => {
     vi.useRealTimers();
   });
 
-  async function start() {
+  async function start(idleMinutes = 240) {
     const warn = vi.fn();
     const expire = vi.fn();
     const signedIn = Date.now();
-    let deadline = signedIn + 4 * hour;
+    let deadline = signedIn + idleMinutes * minute;
     const limit = signedIn + 24 * hour;
     const check = vi.fn(async (active: boolean) => {
       if (Date.now() >= deadline) throw new Error("expired");
-      if (active) deadline = Math.min(limit, Date.now() + 4 * hour);
-      return { remainingMs: deadline - Date.now(), idleMinutes: 240, canExtend: deadline < limit };
+      if (active) deadline = Math.min(limit, Date.now() + idleMinutes * minute);
+      return { remainingMs: deadline - Date.now(), idleMinutes, canExtend: deadline < limit };
     });
     const timer = sessionTimer(check, warn, expire);
     await vi.advanceTimersByTimeAsync(0);
@@ -83,5 +83,15 @@ describe("session timer", () => {
     await vi.advanceTimersByTimeAsync(24 * hour);
     expect(other.expire).not.toHaveBeenCalled();
     expect(other.check).toHaveBeenCalledTimes(2);
+  });
+
+  it("warns for the last quarter of a short idle period, even below one minute of notice", async () => {
+    const { signedIn, warn, expire } = await start(1);
+    await vi.advanceTimersByTimeAsync(44_999);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(null);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(warn).toHaveBeenLastCalledWith({ deadline: signedIn + minute, canExtend: true });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(expire).toHaveBeenCalledOnce();
   });
 });

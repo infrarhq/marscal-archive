@@ -368,4 +368,59 @@ describe.skipIf(!dbUp)("email sign in and two-factor", () => {
       await admin("PUT", "/api/admin/settings", { requireTwoFactor: false });
     });
   });
+
+  describe("sign in deadlines", () => {
+    it("gives the email code ten minutes and requires a new code afterwards", async () => {
+      const email = "email-deadline@example.test";
+      expect((await post("/api/auth/email/start", { email })).body).toEqual({ sent: true });
+      const code = codeFor(email);
+      // Move both timestamps together so the test uses the lifetime recorded at issue.
+      const { rows } = await h.db.query(
+        `UPDATE login_codes SET created_at = created_at - interval '10 minutes',
+           expires_at = expires_at - interval '10 minutes'
+         WHERE email = $1 RETURNING expires_at - created_at = interval '10 minutes' AS ten_minutes`,
+        [email],
+      );
+      expect(rows).toEqual([{ ten_minutes: true }]);
+      const expired = await post("/api/auth/email/verify", { email, code });
+      expect(expired.status).toBe(400);
+      expect(expired.body.error).toBe("invalid_code");
+      expect(expired.cookie("marscal_session")).toBeUndefined();
+    });
+
+    it("gives the second factor step ten minutes from email verification", async () => {
+      const email = "mfa-deadline@example.test";
+      const call = client(h, await session(email));
+      const setup = await call("POST", "/api/me/totp/setup", {});
+      const confirm = await call("POST", "/api/me/totp/confirm", {
+        code: totpAt(setup.body.secret, currentStep()),
+      });
+      expect(confirm.status).toBe(200);
+      await post("/api/auth/email/start", { email });
+      const step = await h.app.inject({
+        method: "POST",
+        url: "/api/auth/email/verify",
+        payload: { email, code: codeFor(email) },
+      });
+      expect(step.json().status).toBe("mfa_required");
+      const cookie = step.cookies.find((c) => c.name === "marscal_mfa");
+      expect(cookie?.maxAge).toBe(600);
+      const { rows } = await h.db.query(
+        `UPDATE mfa_challenges SET created_at = created_at - interval '10 minutes',
+           expires_at = expires_at - interval '10 minutes'
+         WHERE user_id = (SELECT id FROM users WHERE email = $1)
+         RETURNING expires_at - created_at = interval '10 minutes' AS ten_minutes`,
+        [email],
+      );
+      expect(rows).toEqual([{ ten_minutes: true }]);
+      const expired = await post(
+        "/api/auth/mfa/code",
+        { code: confirm.body.recoveryCodes[0] },
+        { marscal_mfa: cookie?.value as string },
+      );
+      expect(expired.status).toBe(401);
+      expect(expired.body.error).toBe("mfa_expired");
+      expect(expired.cookie("marscal_session")).toBeUndefined();
+    });
+  });
 });
