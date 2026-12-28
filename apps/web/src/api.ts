@@ -75,6 +75,8 @@ import type {
   Schedule,
   ScheduleInput,
   ScimOverview,
+  SessionCheck,
+  SessionStatus,
   SlotsResponse,
   SsoDraftInput,
   SsoRedirect,
@@ -101,6 +103,7 @@ import type {
 
 /** Fired when the API refuses a call until the user adds a second factor. */
 export const TWO_FACTOR_REQUIRED_EVENT = "marscal:two-factor-required";
+export const SIGN_IN_REQUIRED_EVENT = "marscal:sign-in-required";
 
 export class ApiError extends Error {
   constructor(
@@ -112,9 +115,15 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   const res = await fetch(path, {
     method,
+    signal,
     credentials: "same-origin",
     headers:
       body === undefined
@@ -126,6 +135,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const data = await res.json().catch(() => ({}));
   if (res.status === 403 && data.error === "two_factor_required")
     window.dispatchEvent(new Event(TWO_FACTOR_REQUIRED_EVENT));
+  if (res.status === 401 && data.error === "unauthorized")
+    window.dispatchEvent(new Event(SIGN_IN_REQUIRED_EVENT));
   if (!res.ok)
     throw new ApiError(res.status, data.error ?? "error", data.message ?? res.statusText);
   return data as T;
@@ -163,6 +174,8 @@ export const api = {
   authConfig: (scope: { organisation?: string; path?: string } = {}) =>
     get<AuthConfig>(`/api/auth/config?${qs(scope)}`),
   logout: () => post<LogoutResult>("/api/auth/logout"),
+  checkSession: (body: SessionCheck) =>
+    request<SessionStatus>("POST", "/api/auth/session", body, AbortSignal.timeout(10_000)),
   loginUrl: (returnTo: string, organisation?: string) =>
     `/api/auth/login?${qs({ returnTo, organisation })}`,
   emailLoginStart: (b: EmailLoginStart) => post<{ sent: true }>("/api/auth/email/start", b),

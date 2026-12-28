@@ -1,6 +1,6 @@
 {
-  "version": "2026-12-25T08:36",
-  "updated": "Last updated 25 December 2026",
+  "version": "2026-12-28T09:08",
+  "updated": "Last updated 28 December 2026",
   "documents": [
     {
       "slug": "legal",
@@ -310,7 +310,7 @@
               [
                 "`marscal_session`",
                 "Authenticate the signed-in member",
-                "14 days by default, or the configured session lifetime; cleared on sign-out"
+                "24 hours by default, or the configured session lifetime. Cleared on sign out. Access ends after 4 hours of inactivity by default."
               ],
               [
                 "`marscal_oidc`",

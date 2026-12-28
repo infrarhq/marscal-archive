@@ -207,6 +207,12 @@ everything a person has planned. API keys and connected apps cannot use this rea
   retain admin roles managed in Marscal. Bootstrap without admin groups still
   makes the first user an admin.
 - Disabling a user (admin UI or SCIM `active: false`) deletes their sessions.
+- Email and SSO browser sessions expire after four idle hours or 24 hours from
+  sign in by default. The cookie and `absolute_expires_at` keep the fixed limit.
+  `expires_at` holds the earlier deadline for every request, shared workspace
+  selection and cleanup. Only activity reported to `POST /api/auth/session`
+  can move it. Background refreshes and passive checks leave it alone.
+  Expiry ends access to Marscal without signing out of the identity provider.
 - Removing a member is a separate administrator action, available on cloud and
   self-hosted instances. `users.removed_at` retains an inactive identity record
   so bookings keep their host and SSO cannot recreate access. Removed users are

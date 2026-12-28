@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { LEGAL_VERSION } from "@marscal/contracts";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -41,14 +41,26 @@ describe.skipIf(!(await databaseAvailable()))("moving to the shared service", ()
     await admin.query(`CREATE DATABASE ${name}`);
     await admin.query(`CREATE ROLE ${name} LOGIN PASSWORD '${password}'`);
     // One dedicated organisation with data, as the cloud ran before.
-    await migrate(owner);
+    const previous = await mkdtemp(join(tmpdir(), "marscal-before-timeout-"));
+    try {
+      await cp(defaultMigrationsDir, previous, {
+        recursive: true,
+        filter: (file) => !file.endsWith(".sql") || basename(file) < "0023_session_timeout.sql",
+      });
+      await migrate(owner, previous);
+    } finally {
+      await rm(previous, { recursive: true, force: true });
+    }
     await owner.query(
       "INSERT INTO users (id, email, name, username, auth_kind, is_admin) VALUES ($1,'ada@acme.test','Ada','ada','email',true)",
       [user],
     );
     await owner.query(
-      "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1,$2,now()+interval '1 day')",
-      [Buffer.alloc(32, 7), user],
+      `INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES
+        ($1, $2, now(), now() + interval '14 days'),
+        ($3, $2, now() - interval '5 hours', now() + interval '1 day'),
+        ($4, $2, now(), now() + interval '1 hour')`,
+      [Buffer.alloc(32, 7), user, Buffer.alloc(32, 8), Buffer.alloc(32, 9)],
     );
     await owner.query(
       "INSERT INTO schedules (id, user_id, name, timezone) VALUES ($1,$2,'Work','UTC')",
@@ -73,6 +85,22 @@ describe.skipIf(!(await databaseAvailable()))("moving to the shared service", ()
     const { rows } = await db.run(first, () => db.query("SELECT id FROM schedules"));
     expect(rows).toEqual([{ id: connection }]);
     await expect(convertShared(owner, name)).rejects.toThrow("already shared");
+  });
+
+  it("limits older sessions from sign in and never extends a shorter lifetime", async () => {
+    expect(await db.resolve("session", Buffer.alloc(32, 8).toString("hex"))).toBeNull();
+    const { rows } = await db.run(first, () =>
+      db.query(
+        `SELECT extract(epoch FROM expires_at - created_at)::int AS idle,
+              extract(epoch FROM absolute_expires_at - created_at)::int AS lifetime
+         FROM sessions ORDER BY token_hash`,
+      ),
+    );
+    expect(rows).toEqual([
+      { idle: 14400, lifetime: 86400 },
+      { idle: 14400, lifetime: 86400 },
+      { idle: 3600, lifetime: 3600 },
+    ]);
   });
 
   it("isolates later organisations from the converted one", async () => {

@@ -29,8 +29,15 @@ You also need one way to sign in: `OIDC_ISSUER`, `MARSCAL_EMAIL_LOGIN=true`, or 
 | `MARSCAL_EMAIL_LOGIN_DOMAINS` | | Domains allowed to use email sign in. Empty: any |
 | `MARSCAL_ADMIN_EMAILS` | | Email accounts that become administrators |
 | `MARSCAL_SCIM_TOKEN` | | Enables SCIM at `/scim/v2` with this token |
-| `MARSCAL_SESSION_TTL_HOURS` | `336` | How long a session lasts |
+| `MARSCAL_SESSION_TTL_HOURS` | `24` | Maximum hours from sign in, even with activity |
+| `MARSCAL_SESSION_IDLE_MINUTES` | `240` | Minutes without interaction on a signed-in page before the session ends |
 | `MARSCAL_WAITLIST_ONLY` | `false` | `true` closes registration. Existing accounts and invitations keep working |
+
+Both session limits take positive whole numbers. The earlier deadline applies.
+The dashboard warns people five minutes before expiry, or a quarter of the
+idle period for settings shorter than 20 minutes. Only the idle limit can be extended.
+When upgrading from fixed sessions, Marscal uses sign in as the last known activity.
+People who signed in four or more hours ago will need to sign in again.
 
 ## Email
 

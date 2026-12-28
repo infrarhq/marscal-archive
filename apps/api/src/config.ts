@@ -46,6 +46,7 @@ export interface Config {
   /** 32-byte key sealing stored credentials (calendar passwords, OAuth tokens, webhook secrets). */
   encryptionKey: Buffer;
   sessionTtlHours: number;
+  sessionIdleMinutes: number;
   defaultTimezone: string;
   /** Organisation name shown in emails and page titles. */
   instanceName: string;
@@ -162,6 +163,14 @@ function trustedProxies(v: string | undefined): number | string[] {
 function positiveInt(v: string | undefined): number | undefined {
   const n = Number(v);
   return Number.isInteger(n) && n > 0 ? n : undefined;
+}
+
+function sessionLimit(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
+  if (env[key] === undefined) return fallback;
+  const value = positiveInt(env[key]);
+  // PostgreSQL make_interval takes signed 32 bit integers.
+  if (!value || value > 2_147_483_647) throw new Error(`${key} must be a positive integer`);
+  return value;
 }
 
 function oauthApp(env: NodeJS.ProcessEnv, prefix: string): OAuthApp | undefined {
@@ -300,7 +309,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     databaseUrl: required(env, "DATABASE_URL"),
     cookieSecret,
     encryptionKey,
-    sessionTtlHours: Number(env.MARSCAL_SESSION_TTL_HOURS ?? 24 * 14),
+    sessionTtlHours: sessionLimit(env, "MARSCAL_SESSION_TTL_HOURS", 24),
+    sessionIdleMinutes: sessionLimit(env, "MARSCAL_SESSION_IDLE_MINUTES", 240),
     defaultTimezone: env.MARSCAL_DEFAULT_TIMEZONE ?? "UTC",
     instanceName: instanceName(env.MARSCAL_INSTANCE_NAME),
     videoUrlTemplate,

@@ -11,6 +11,7 @@ import {
 } from "react";
 import { Navigate, useLocation } from "react-router";
 import { ApiError, api, TWO_FACTOR_REQUIRED_EVENT } from "./api";
+import { SessionTimeout } from "./components/SessionTimeout";
 
 interface Session {
   me: Me | null | undefined; // undefined while loading, null when signed out
@@ -19,6 +20,7 @@ interface Session {
   configError: boolean;
   reloadConfig: () => void;
   refresh: () => Promise<void>;
+  expire: () => void;
 }
 
 /**
@@ -45,10 +47,12 @@ const SessionContext = createContext<Session>({
   configError: false,
   reloadConfig: () => {},
   refresh: async () => {},
+  expire: () => {},
 });
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
+  const expire = useCallback(() => setMe(null), []);
   const [loaded, setLoaded] = useState<{ key: string; config: AuthConfig }>();
   const { pathname, search } = useLocation();
   const key = JSON.stringify(configScope(pathname, search));
@@ -103,7 +107,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   return (
-    <SessionContext.Provider value={{ me, config, configError, reloadConfig, refresh }}>
+    <SessionContext.Provider value={{ me, config, configError, reloadConfig, refresh, expire }}>
       {children}
     </SessionContext.Provider>
   );
@@ -121,17 +125,28 @@ export function useMe(): Me {
 }
 
 export function RequireAuth({ children }: { children: ReactNode }) {
-  const { me } = useSession();
+  const { me, expire } = useSession();
+  const previous = useRef(me);
   const location = useLocation();
   if (me === undefined) return null;
-  if (me === null)
-    return (
-      <Navigate
-        to={`/login?returnTo=${encodeURIComponent(location.pathname + location.search)}`}
-        replace
-      />
-    );
-  return <>{children}</>;
+  if (me === null) {
+    const params = new URLSearchParams({
+      returnTo: location.pathname + location.search + location.hash,
+    });
+    if (previous.current) {
+      params.set("error", "session_expired");
+      if (previous.current.organisationSlug)
+        params.set("organisation", previous.current.organisationSlug);
+    }
+    return <Navigate to={`/login?${params}`} replace />;
+  }
+  previous.current = me;
+  return (
+    <>
+      {children}
+      <SessionTimeout key={me.id} userId={me.id} hour12={me.timeFormat === 12} onExpire={expire} />
+    </>
+  );
 }
 
 export type Theme = "system" | "light" | "dark";
