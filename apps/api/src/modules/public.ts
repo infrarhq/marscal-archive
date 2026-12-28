@@ -23,6 +23,8 @@ import { bookingIcs } from "../notifications/ics.js";
 import { loadSettings } from "./admin.js";
 import { organisationBrand } from "./organisation.js";
 
+export const publicReadRateLimit = { max: 120, timeWindow: "1 minute" };
+
 /** Current or upcoming-today absence of a user, with where to send guests instead. */
 async function outOfOffice(q: Queryable, userId: string) {
   const { rows } = await q.query(
@@ -92,7 +94,10 @@ export async function publicRoutes(
 
   app.get(
     "/api/public/users/:username",
-    { schema: { params: T.Object({ username: T.String() }), response: { 200: PublicProfile } } },
+    {
+      schema: { params: T.Object({ username: T.String() }), response: { 200: PublicProfile } },
+      config: { rateLimit: publicReadRateLimit },
+    },
     async (req) => {
       const { rows } = await db.query(
         `SELECT u.id, 'user' AS kind, u.username AS slug, u.name, ${imagePath("u.image_id")} AS image, u.bio AS description, ${summaries("'/' || u.username || '/'")}
@@ -107,7 +112,10 @@ export async function publicRoutes(
 
   app.get(
     "/api/public/teams/:slug",
-    { schema: { params: T.Object({ slug: T.String() }), response: { 200: PublicProfile } } },
+    {
+      schema: { params: T.Object({ slug: T.String() }), response: { 200: PublicProfile } },
+      config: { rateLimit: publicReadRateLimit },
+    },
     async (req) => {
       const { rows } = await db.query(
         `SELECT 'team' AS kind, t.slug, t.name, NULL AS image, t.description, ${summaries("'/team/' || t.slug || '/'")}
@@ -153,6 +161,7 @@ export async function publicRoutes(
         params: T.Object({ username: T.String(), eventSlug: T.String() }),
         response: { 200: PublicEventType },
       },
+      config: { rateLimit: publicReadRateLimit },
     },
     async (req) => {
       const { rows } = await db.query(
@@ -170,6 +179,7 @@ export async function publicRoutes(
         params: T.Object({ teamSlug: T.String(), eventSlug: T.String() }),
         response: { 200: PublicEventType },
       },
+      config: { rateLimit: publicReadRateLimit },
     },
     async (req) => {
       const { rows } = await db.query(`${publicEvent} WHERE t.slug = $1 AND e.slug = $2`, [
@@ -184,7 +194,7 @@ export async function publicRoutes(
     "/api/public/slots",
     {
       schema: { querystring: SlotsQuery, response: { 200: SlotsResponse } },
-      config: { rateLimit: { max: 120, timeWindow: "1 minute" } },
+      config: { rateLimit: publicReadRateLimit },
     },
     async (req) => {
       const slots = await bookings.slots(

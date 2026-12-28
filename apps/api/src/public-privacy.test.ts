@@ -136,14 +136,32 @@ describe.skipIf(!(await databaseAvailable()))("public booking privacy", () => {
     expectPrivateDetailsOmitted(rows);
   });
 
+  const publicPages = [
+    "users/organiser",
+    "users/organiser/workshop",
+    "teams/sales",
+    "teams/sales/demo",
+    "forms/contact",
+  ];
+
+  it("allows 120 public page reads per minute independently per IP and route", async () => {
+    for (const path of publicPages) {
+      const read = (remoteAddress: string) =>
+        h.app.inject({ method: "GET", url: `/api/public/${path}`, remoteAddress });
+      const first = await read("192.0.2.1");
+      expect(first.statusCode, path).toBe(200);
+      expect(Number(first.headers["x-ratelimit-limit"]), path).toBe(120);
+      expect(Number(first.headers["x-ratelimit-reset"]), path).toBe(60);
+      expect(Number(first.headers["x-ratelimit-remaining"]), path).toBe(119);
+      const second = await read("192.0.2.1");
+      expect(Number(second.headers["x-ratelimit-remaining"]), path).toBe(118);
+      const other = await read("192.0.2.2");
+      expect(Number(other.headers["x-ratelimit-remaining"]), path).toBe(119);
+    }
+  });
+
   it("shows public branding without private company, host or guest details on profiles, events and forms", async () => {
-    for (const path of [
-      "users/organiser",
-      "users/organiser/workshop",
-      "teams/sales",
-      "teams/sales/demo",
-      "forms/contact",
-    ]) {
+    for (const path of publicPages) {
       const page = await guest("GET", `/api/public/${path}`);
       expect(page.status, path).toBe(200);
       expect(page.body.organizationName, path).toBe("Public Studio");

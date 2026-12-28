@@ -477,3 +477,5 @@ across the pool. Ordinary handler queries have no cross-workspace maintenance ro
   allow framing by `MARSCAL_EMBED_ORIGINS`, everything else denies framing.
 - Public endpoints are rate limited per IP. Public responses never include host
   emails or other guests' details unless the host enabled showing attendees.
+  Public profile, event, form and slot reads allow 120 requests per minute
+  for each IP address and route on each API instance.

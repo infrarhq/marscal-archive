@@ -19,6 +19,7 @@ import { enqueue } from "../jobs/queue.js";
 import { badRequest, conflict, forbidden, notFound, PG, pgCode } from "../lib/errors.js";
 import { validateResponses } from "./bookings/validation.js";
 import { organisationBrand } from "./organisation.js";
+import { publicReadRateLimit } from "./public.js";
 
 function matches(c: RouteCondition, answer: unknown): boolean {
   const values = Array.isArray(answer)
@@ -225,7 +226,10 @@ export async function routingFormRoutes(app: TypedApp, { db, config }: AppDeps):
 
   app.get(
     "/api/public/forms/:slug",
-    { schema: { params: T.Object({ slug: T.String() }), response: { 200: PublicRoutingForm } } },
+    {
+      schema: { params: T.Object({ slug: T.String() }), response: { 200: PublicRoutingForm } },
+      config: { rateLimit: publicReadRateLimit },
+    },
     async (req) => {
       const { rows } = await db.query(
         "SELECT slug, name, description, fields FROM routing_forms WHERE slug = $1",
