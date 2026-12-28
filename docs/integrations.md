@@ -36,9 +36,18 @@ block slots at once, those that others share only after the person turns them on
 
 **Calendar review** compares all of a person's calendars and suggests what to change: which ones
 block bookings, which are only listed and which to ignore. It is off by default and
-`MARSCAL_CALENDAR_REVIEW` turns it on for some people or for everybody. While the page is open,
-Marscal reads the titles and times of the next three months, never guests, notes or places, and
-stores none of it. It changes nothing in the connected calendars.
+`MARSCAL_CALENDAR_REVIEW` turns it on for some people or for everybody.
+
+Each review request reads the selected calendars from their providers. The API returns event
+titles and times for the next 90 days without guest lists, notes or locations. For a calendar
+with no upcoming events, it returns only the most recent start time from the past 365 days
+if there is one. The server does not save these readings and marks the response
+`Cache-Control: no-store`. Reviewing calendars makes no changes at the provider.
+
+Hiding a suggestion about conflicting event times lasts until you leave the review or
+reload the page. Other hidden suggestions are remembered by rule and calendar IDs.
+When the web app starts, it removes old hidden suggestions that contained event details
+from this browser's local storage.
 
 ## Meeting links
 
