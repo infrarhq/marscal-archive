@@ -158,13 +158,19 @@ try {
     .replace("SMTP_HOST=", "SMTP_HOST=mailpit")
     .replace("SMTP_PORT=587", "SMTP_PORT=1025")
     .replace("SMTP_FROM=", "SMTP_FROM=calendar@example.test");
-  writeFileSync(settings, config);
+  writeFileSync(
+    settings,
+    `${config}\nMARSCAL_SESSION_IDLE_MINUTES=90\nMARSCAL_SESSION_TTL_HOURS=12\n`,
+  );
   run("sh", ["setup.sh"]);
   const first = readFileSync(settings);
   run("sh", ["setup.sh"]);
   assert.ok(first.equals(readFileSync(settings)));
   stage = "clean installation and sign in";
   const fixture = await book(await start({ fresh: true }));
+  const { environment } = JSON.parse(compose("config", "--format", "json")).services.marscal;
+  assert.equal(environment.MARSCAL_SESSION_IDLE_MINUTES, "90");
+  assert.equal(environment.MARSCAL_SESSION_TTL_HOURS, "12");
   stage = "restart";
   compose("restart", "marscal");
   compose("up", "-d", "--wait", "marscal");

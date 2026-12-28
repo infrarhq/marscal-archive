@@ -33,6 +33,15 @@ check(
 const video = env.MARSCAL_VIDEO_URL_TEMPLATE;
 check(!video || video.includes("{uuid}"), "MARSCAL_VIDEO_URL_TEMPLATE must contain {uuid}");
 
+for (const name of ["MARSCAL_SESSION_IDLE_MINUTES", "MARSCAL_SESSION_TTL_HOURS"]) {
+  if (env[name] === undefined) continue;
+  const value = Number(env[name]);
+  check(
+    Number.isInteger(value) && value > 0 && value <= 2_147_483_647,
+    `${name} must be a positive integer up to 2147483647`,
+  );
+}
+
 for (const name of ["MARSCAL_COOKIE_SECRET", "MARSCAL_METRICS_TOKEN"]) {
   check(/^[a-f0-9]{64}$/.test(env[name]), `Restore the generated ${name}`);
 }

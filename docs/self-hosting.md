@@ -16,7 +16,7 @@ Every [release](https://github.com/infrarhq/marscal/releases) has a public image
 and ARM64. Take the deployment files from the same version:
 
 ```sh
-version=0.5.0    # the release you want to run
+version=0.6.0    # the release you want to run
 git clone --depth 1 --branch "v$version" https://github.com/infrarhq/marscal.git
 mkdir -m 700 marscal-instance
 cp marscal/deploy/self-hosted/{compose.yaml,check.mjs,init.sql,setup.sh,Caddyfile} marscal-instance/
@@ -24,7 +24,7 @@ cd marscal-instance
 sh setup.sh
 ```
 
-The image is `ghcr.io/infrarhq/marscal:0.5.0`, with the version you chose. To build it
+The image is `ghcr.io/infrarhq/marscal:0.6.0`, with the version you chose. To build it
 yourself instead, use a clean checkout of a reviewed revision, without secrets, backups or
 a live installation inside it, and run in the repository root:
 
@@ -60,6 +60,10 @@ exported variables override Compose settings.
   if needed. Test a member and an administrator. Both login methods can be
   enabled, but accounts do not merge by email. See [authentication](authentication.md)
   before changing an active provider.
+* **Browser sessions:** the defaults are four hours of inactivity and 24 hours
+  from sign in. To change them, set `MARSCAL_SESSION_IDLE_MINUTES` and
+  `MARSCAL_SESSION_TTL_HOURS` in `.env` to positive whole numbers. The earlier
+  deadline applies. See [Configuration](configuration.md) for upgrade behaviour.
 * **Video calls:** events with a generated link use the public Jitsi service at
   `meet.jit.si`, outside your installation. To use your own, set
   `MARSCAL_VIDEO_URL_TEMPLATE`, for example `'https://meet.example.org/{uuid}'`.
@@ -204,7 +208,7 @@ trusted TLS proxy. Replace the version, origin, admin mailbox and domain.
 ```yaml
 image:
   repository: ghcr.io/infrarhq/marscal
-  tag: "0.5.0"
+  tag: "0.6.0"
 publicUrl: https://cal.example.org
 existingSecret: marscal-runtime
 config:
