@@ -100,6 +100,11 @@ export default {
   "login.panel.source": "Source code",
   "login.panel.address": "Address of this Marscal instance",
   "login.error.login_expired": "The sign in took too long. Try again.",
+  "login.error.session_expired": "Your session ended. Sign in again to return to this page.",
+  "session.ending": "Your session ends at {time}",
+  "session.idle": "You haven’t used Marscal for a while. Stay signed in to keep working.",
+  "session.limit": "Save your changes now. You’ll need to sign in again when this session ends.",
+  "session.stay": "Stay signed in",
   "login.error.login_failed":
     "Sign in failed. Check with your administrator that Marscal is set up in your identity provider.",
   "login.error.sso_email_unverified":

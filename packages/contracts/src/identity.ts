@@ -81,8 +81,22 @@ export const AuthConfig = T.Object({
 });
 export type AuthConfig = Static<typeof AuthConfig>;
 
+/** A passive check must never keep an unattended dashboard signed in. */
+export const SessionCheck = T.Object(
+  { userId: Uuid, active: T.Boolean() },
+  { additionalProperties: false },
+);
+export type SessionCheck = Static<typeof SessionCheck>;
+
+export const SessionStatus = T.Object({
+  remainingMs: T.Integer({ minimum: 0 }),
+  idleMinutes: T.Integer({ minimum: 1 }),
+  canExtend: T.Boolean(),
+});
+export type SessionStatus = Static<typeof SessionStatus>;
+
 /** Version of the managed service documents, as published in apps/landing/src/legal.json. */
-export const LEGAL_VERSION = "2026-12-25T08:36";
+export const LEGAL_VERSION = "2026-12-28T09:08";
 
 // ── Email sign in and two-factor ────────────────────────────────────────────
 

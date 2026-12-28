@@ -6,6 +6,32 @@ contain breaking changes.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
+### Changed
+
+- Browser sessions now end after four hours of inactivity or 24 hours from sign in, whichever
+  comes first. The dashboard warns you five minutes before expiry by default. You can extend
+  the idle time. Background updates do not keep you signed in. Your SSO provider keeps its own
+  session. The cookie policy now describes the new limits.
+- **When upgrading**, anyone who signed in four or more hours ago will need to sign in again.
+  Marscal uses sign in as the last known activity for existing sessions. Self-hosted operators
+  can set `MARSCAL_SESSION_IDLE_MINUTES` and `MARSCAL_SESSION_TTL_HOURS` for new sessions.
+- Each API instance now allows 120 requests per minute per IP address for each public profile,
+  event and routing form endpoint. The same limit already applied to time slots.
+
+### Fixed
+
+- When you hide a time conflict in Calendar review, it stays hidden until you leave or reload
+  the page. Marscal clears event details from earlier dismissals in this browser when the app
+  starts. It keeps your other review preferences.
+
+### Added
+
+- The self-hosting test checks guest links and calendar connections after a restore. With a
+  previous image it also restores the backup taken before the upgrade and checks the original
+  booking on that image.
+
 ## [0.5.0] - 2026-12-27
 
 ### Added
@@ -191,6 +217,7 @@ First open source release.
 - Dedicated deployments for one organisation, and a shared service for many with row level security.
 - Docker Compose package and Helm chart.
 
+[0.6.0]: https://github.com/infrarhq/marscal/releases/tag/v0.6.0
 [0.5.0]: https://github.com/infrarhq/marscal/releases/tag/v0.5.0
 [0.4.3]: https://github.com/infrarhq/marscal/releases/tag/v0.4.3
 [0.4.2]: https://github.com/infrarhq/marscal/releases/tag/v0.4.2

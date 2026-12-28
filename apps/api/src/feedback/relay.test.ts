@@ -542,3 +542,29 @@ describe("the secret key", () => {
     expect(warnings.every((line) => !line.includes(SECRET))).toBe(true);
   });
 });
+
+describe("request logs", () => {
+  it("keeps the path without query parameters in API and feedback logs", async () => {
+    const logs = createFeedbackLogs({} as Config);
+    const output: string[] = [];
+    const stream = { write: (line: string) => output.push(line) };
+    const app = Fastify({ logger: withFeedbackLogger({ stream }, logs) });
+    registerFeedbackLogs(app as unknown as TypedApp, logs);
+    app.get("/booking/demo", async () => ({ ok: true }));
+    try {
+      const response = await app.inject({
+        method: "GET",
+        url: "/booking/demo?source=private-example&ref=example-reference",
+        headers: { "x-infrar-report-session": SESSION },
+      });
+      expect(response.statusCode).toBe(200);
+      const requests = output.map((line) => JSON.parse(line).req).filter(Boolean);
+      expect(requests).toContainEqual(expect.objectContaining({ url: "/booking/demo" }));
+      const feedback = logs.linesFor(SESSION).map((line) => line.msg);
+      expect(feedback).toContainEqual(expect.stringMatching(/^GET \/booking\/demo 200/));
+      expect([...output, ...feedback].join("\n")).not.toMatch(/private-example|example-reference/);
+    } finally {
+      await app.close();
+    }
+  });
+});

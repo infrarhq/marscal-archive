@@ -9,6 +9,7 @@ import { migrate } from "./db/migrate.js";
 import { createPool, withTx } from "./db/pool.js";
 import { checkDeployment, installShared } from "./db/shared.js";
 import { enqueue, RetryLater } from "./jobs/queue.js";
+import { sha256 } from "./lib/crypto.js";
 import { EMPTY_COMPANY } from "./modules/company.js";
 import { MemoryMailer } from "./notifications/mailer.js";
 import { APPS, appClientFetch, callTool, connect, form, rpc } from "./test/connected-app.js";
@@ -76,7 +77,9 @@ describe.skipIf(!(await databaseAvailable()))("shared service, Personal", () => 
       payload: { email, code, acceptTerms: LEGAL_VERSION },
     });
     expect(login.statusCode, login.body).toBe(200);
-    const cookie = login.cookies.find((c) => c.name === "marscal_session")?.value;
+    const session = login.cookies.find((c) => c.name === "marscal_session");
+    expect(session?.maxAge).toBe(24 * 3600);
+    const cookie = session?.value;
     assert(cookie);
     const request = client({ app }, cookie);
     const me = await request("GET", "/api/me");
@@ -109,6 +112,16 @@ describe.skipIf(!(await databaseAvailable()))("shared service, Personal", () => 
     expect((await guest()("GET", "/api/company")).status).toBe(401);
     expect((await guest()("GET", "/healthz")).status).toBe(200);
     await expect(app.marscal.shared?.query("SELECT * FROM users")).rejects.toThrow("workspace");
+  });
+
+  it("ends idle email sessions before selecting their workspace", async () => {
+    const { request, me, cookie } = await signIn("idle@example.test");
+    const data = { active: true, userId: me.id };
+    expect((await request("POST", "/api/auth/session", data)).body.canExtend).toBe(true);
+    await owner.query("UPDATE sessions SET expires_at = now() WHERE user_id = $1", [me.id]);
+    expect((await request("GET", "/api/me")).status).toBe(401);
+    expect((await request("POST", "/api/auth/session", data)).status).toBe(401);
+    expect(await app.marscal.shared?.resolve("session", sha256(cookie).toString("hex"))).toBeNull();
   });
 
   it("gives every workspace a turn, whatever another one has queued", async () => {
@@ -503,5 +516,35 @@ describe.skipIf(!(await databaseAvailable()))("shared service, Personal", () => 
     expect(moved.status, JSON.stringify(moved.body)).toBe(200);
     expect((await a.request("GET", `/api/bookings/${moved.body.uid}`)).status).toBe(200);
     expect((await b.request("GET", `/api/bookings/${moved.body.uid}`)).status).toBe(404);
+  });
+
+  it("prunes unused app connections after 30 days independently in each workspace", async () => {
+    const shared = app.marscal.shared;
+    assert(shared);
+    const unusedConnection = async (email: string, elapsedHours: number) => {
+      const { cookie, me } = await signIn(email);
+      const { token } = await connect(app, config.publicUrl, cookie);
+      expect((await token()).status).toBe(200);
+      // Move only the freshly issued deadlines for this workspace.
+      const { rows } = await owner.query(
+        `UPDATE oauth_tokens t SET expires_at = t.expires_at - make_interval(hours => $2)
+           FROM oauth_grants g
+          WHERE (g.workspace_id, g.id) = (t.workspace_id, t.grant_id) AND g.user_id = $1
+          RETURNING t.kind`,
+        [me.id, elapsedHours],
+      );
+      expect(rows.map((row) => row.kind)).toContain("refresh");
+      return me.id;
+    };
+    const expired = await unusedConnection("expired-app@example.test", 30 * 24);
+    const current = await unusedConnection("current-app@example.test", 30 * 24 - 1);
+    await shared.prune();
+    const { rows } = await owner.query(
+      `SELECT g.user_id, t.kind FROM oauth_grants g
+         LEFT JOIN oauth_tokens t ON (t.workspace_id, t.grant_id) = (g.workspace_id, g.id)
+        WHERE g.user_id IN ($1, $2)`,
+      [expired, current],
+    );
+    expect(rows).toEqual([{ user_id: current, kind: "refresh" }]);
   });
 });

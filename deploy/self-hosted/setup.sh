@@ -8,10 +8,14 @@ if [ -f ../../Dockerfile ] && [ -f ../../apps/api/package.json ]; then
 fi
 if [ ! -f .env ]; then
   cat > .env <<'SETTINGS'
-# A release, for example ghcr.io/infrarhq/marscal:0.5.0, or the tag of your own build.
+# A release, for example ghcr.io/infrarhq/marscal:0.6.0, or the tag of your own build.
 MARSCAL_IMAGE=
 MARSCAL_PUBLIC_URL=
 MARSCAL_PORT=3000
+
+# Browser sessions end at the first limit reached. Uncomment to override.
+# MARSCAL_SESSION_IDLE_MINUTES=240
+# MARSCAL_SESSION_TTL_HOURS=24
 
 # All users with a verified mailbox on an allowed domain can join.
 # Comma-separated lists. Use only domains controlled by your organisation.

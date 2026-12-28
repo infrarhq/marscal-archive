@@ -5,9 +5,12 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { FeedbackWidget } from "./components/FeedbackWidget";
 import { ConfirmProvider, ToastProvider } from "./components/ui";
+import { cleanReviewPreferences } from "./lib/review-preferences";
 import { LoginPage } from "./pages/Login";
 import { PublicEntry } from "./pages/public/PublicEntry";
 import { RequireAuth, SessionProvider, useSession } from "./session";
+
+cleanReviewPreferences();
 
 /** Dashboard code loads on demand, so guests on booking pages only download what they need. */
 function lazyNamed<K extends string>(

@@ -19,6 +19,7 @@ export default {
   "review.fine.title": "Your calendars are in order",
   "review.fine.body": "Marscal compared {count} calendars and found nothing to change.",
   "review.dismiss": "Hide",
+  "review.dismissThisVisit": "Hide for this visit",
   "review.dismissed_one": "{count} hidden suggestion",
   "review.dismissed_other": "{count} hidden suggestions",
   "review.dismissed.show": "Show again",

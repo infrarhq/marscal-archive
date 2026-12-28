@@ -1,3 +1,5 @@
+import type { SessionStatus } from "@marscal/contracts";
+import type { Config } from "../config.js";
 import type { Queryable } from "../db/pool.js";
 import { newToken, sha256 } from "../lib/crypto.js";
 
@@ -31,16 +33,53 @@ const USER_COLUMNS = `u.id, u.email, u.name, u.username, u.timezone, u.is_admin 
 export async function createSession(
   db: Queryable,
   userId: string,
-  ttlHours: number,
+  limits: Pick<Config, "sessionTtlHours" | "sessionIdleMinutes">,
   idToken?: string,
   oidcIssuer?: string,
 ): Promise<string> {
   const token = newToken();
   await db.query(
-    "INSERT INTO sessions (token_hash, user_id, id_token, expires_at, oidc_issuer) VALUES ($1, $2, $3, now() + make_interval(hours => $4), $5)",
-    [sha256(token), userId, idToken ?? null, ttlHours, oidcIssuer ?? null],
+    `INSERT INTO sessions (token_hash, user_id, id_token, oidc_issuer, absolute_expires_at, expires_at)
+     VALUES ($1, $2, $3, $4, now() + make_interval(hours => $5),
+             now() + LEAST(make_interval(hours => $5), make_interval(mins => $6)))`,
+    [
+      sha256(token),
+      userId,
+      idToken ?? null,
+      oidcIssuer ?? null,
+      limits.sessionTtlHours,
+      limits.sessionIdleMinutes,
+    ],
   );
   return token;
+}
+
+type Deadline = Omit<SessionStatus, "idleMinutes">;
+const SESSION_STATUS = `ceil(extract(epoch FROM expires_at - now()) * 1000)::float8 AS "remainingMs",
+  expires_at < absolute_expires_at AS "canExtend"`;
+
+/** Recheck the deadline in the write itself. A late request cannot revive an expired session. */
+export async function checkSession(
+  db: Queryable,
+  token: string,
+  idleMinutes: number,
+  active: boolean,
+): Promise<SessionStatus | undefined> {
+  const hash = sha256(token);
+  const { rows } = active
+    ? await db.query<Deadline>(
+        `UPDATE sessions
+            SET expires_at = LEAST(absolute_expires_at, GREATEST(expires_at, now() + make_interval(mins => $2)))
+          WHERE token_hash = $1 AND absolute_expires_at IS NOT NULL AND expires_at > now()
+          RETURNING ${SESSION_STATUS}`,
+        [hash, idleMinutes],
+      )
+    : await db.query<Deadline>(
+        `SELECT ${SESSION_STATUS} FROM sessions
+          WHERE token_hash = $1 AND absolute_expires_at IS NOT NULL AND expires_at > now()`,
+        [hash],
+      );
+  return rows[0] && { ...rows[0], idleMinutes };
 }
 
 export async function findSessionUser(
@@ -50,7 +89,8 @@ export async function findSessionUser(
   const { rows } = await db.query<SessionUser>(
     `SELECT ${USER_COLUMNS}
        FROM sessions s JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = $1 AND s.expires_at > now() AND u.disabled_at IS NULL`,
+      WHERE s.token_hash = $1 AND s.absolute_expires_at IS NOT NULL
+        AND s.expires_at > now() AND u.disabled_at IS NULL`,
     [sha256(token)],
   );
   return rows[0];

@@ -1,4 +1,4 @@
-import { AuthConfig, LogoutResult } from "@marscal/contracts";
+import { AuthConfig, LogoutResult, SessionCheck, SessionStatus } from "@marscal/contracts";
 import type { FastifyReply } from "fastify";
 import type { AppDeps, TypedApp } from "../app.js";
 import { claimPersonalHost, loadCloudState, withinMemberLimit } from "../cloud.js";
@@ -6,7 +6,7 @@ import type { Config } from "../config.js";
 import { type Queryable, withTx } from "../db/pool.js";
 import { audit } from "../lib/audit.js";
 import { sha256 } from "../lib/crypto.js";
-import { forbidden, HttpError, notFound } from "../lib/errors.js";
+import { forbidden, HttpError, notFound, unauthorized } from "../lib/errors.js";
 import type { OidcMethods } from "./authentication.js";
 import { requireUser } from "./guard.js";
 import {
@@ -17,7 +17,7 @@ import {
 } from "./invitations.js";
 import type { PendingLogin } from "./oidc.js";
 import { provisionUser } from "./provision.js";
-import { createSession, deleteSession } from "./sessions.js";
+import { checkSession, createSession, deleteSession } from "./sessions.js";
 
 export const SESSION_COOKIE = "marscal_session";
 export const LOGIN_COOKIE = "marscal_oidc";
@@ -36,12 +36,12 @@ export function safeReturnTo(value: unknown): string {
 export async function startSession(
   reply: FastifyReply,
   db: Queryable,
-  config: Pick<Config, "publicUrl" | "sessionTtlHours">,
+  config: Pick<Config, "publicUrl" | "sessionTtlHours" | "sessionIdleMinutes">,
   userId: string,
   idToken?: string,
   oidcIssuer?: string,
 ): Promise<void> {
-  const token = await createSession(db, userId, config.sessionTtlHours, idToken, oidcIssuer);
+  const token = await createSession(db, userId, config, idToken, oidcIssuer);
   reply.setCookie(SESSION_COOKIE, token, {
     path: "/",
     httpOnly: true,
@@ -306,6 +306,20 @@ export async function authRoutes(app: TypedApp, deps: AppDeps): Promise<void> {
     await startSession(reply, db, config, userId, idToken, issuer);
     return reply.redirect(returnTo);
   });
+
+  app.post(
+    "/api/auth/session",
+    { schema: { body: SessionCheck, response: { 200: SessionStatus } } },
+    async (req) => {
+      const user = requireUser(req);
+      const token = req.cookies[SESSION_COOKIE];
+      // Another tab may have signed in as somebody else since this page loaded.
+      if (user.viaApiKey || !token || user.id !== req.body.userId) throw unauthorized();
+      const status = await checkSession(db, token, config.sessionIdleMinutes, req.body.active);
+      if (!status) throw unauthorized();
+      return status;
+    },
+  );
 
   app.post(
     "/api/auth/logout",

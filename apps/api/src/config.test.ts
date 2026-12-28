@@ -11,6 +11,23 @@ const base = {
   OIDC_CLIENT_SECRET: "secret",
 };
 
+describe("browser session limits", () => {
+  it("defaults to four hours idle and one day overall", () => {
+    expect(loadConfig(base)).toMatchObject({ sessionIdleMinutes: 240, sessionTtlHours: 24 });
+    expect(
+      loadConfig({ ...base, MARSCAL_SESSION_TTL_HOURS: "8", MARSCAL_SESSION_IDLE_MINUTES: "30" }),
+    ).toMatchObject({ sessionIdleMinutes: 30, sessionTtlHours: 8 });
+  });
+
+  it.each(["MARSCAL_SESSION_TTL_HOURS", "MARSCAL_SESSION_IDLE_MINUTES"])(
+    "rejects invalid limits for %s",
+    (key) => {
+      for (const value of ["0", "-1", "1.5", "invalid", "2147483648"])
+        expect(() => loadConfig({ ...base, [key]: value })).toThrow(key);
+    },
+  );
+});
+
 describe("brand name in configuration", () => {
   it("writes the default instance name as Marscal", () => {
     const name = (v?: string) => loadConfig({ ...base, MARSCAL_INSTANCE_NAME: v }).instanceName;

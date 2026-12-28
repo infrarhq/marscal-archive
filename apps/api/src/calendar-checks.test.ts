@@ -8,6 +8,7 @@ import {
   type RemoteCalendar,
   type RemoteEvent,
 } from "./calendars/types.js";
+import { SecretBox } from "./lib/secretbox.js";
 import { client, createHarness, databaseAvailable, type Harness } from "./test/harness.js";
 
 const creds: OAuthCredentials = {
@@ -493,5 +494,84 @@ describe.skipIf(!(await databaseAvailable()))("background check of connected acc
     };
     expect(await hint(host)).toBe("ada@g.com");
     expect(await hint(other)).toBeNull();
+  });
+
+  it("reads fresh events for each review without saving them on the calendar or connection", async () => {
+    const work = (await calendars()).find((c) => c.name === "Work");
+    expect.assert(work);
+    const read = () => host("POST", "/api/calendars/readings", { calendarIds: [work.id] });
+    const start = Date.now() + 3_600_000;
+    const event = {
+      uid: "review-only",
+      title: "Sample planning call",
+      start,
+      end: start + 1_800_000,
+      allDay: false,
+      busy: true,
+    };
+    // Compare row versions for this calendar and its account without reading credentials.
+    const versions = async () => {
+      const { rows } = await h.db.query(
+        `SELECT c.xmin::text AS calendar, cc.xmin::text AS connection
+           FROM calendars c JOIN calendar_connections cc ON cc.id = c.connection_id
+          WHERE c.id = $1`,
+        [work.id],
+      );
+      expect(rows).toHaveLength(1);
+      return rows[0];
+    };
+    const before = await versions();
+    events = () => [event];
+    const first = await read();
+    expect(first.status).toBe(200);
+    expect(first.headers["cache-control"]).toBe("no-store");
+    expect(first.body).toMatchObject([{ events: [{ title: event.title }] }]);
+    expect(await versions()).toEqual(before);
+
+    // The provider now reports only a past event. Its title stays out of the response.
+    const pastStart = start - 86_400_000;
+    events = (_, past) =>
+      past
+        ? [{ ...event, title: "Sample past call", start: pastStart, end: pastStart + 1_800_000 }]
+        : [];
+    const next = await read();
+    expect(next.status).toBe(200);
+    expect(next.headers["cache-control"]).toBe("no-store");
+    expect(next.body).toEqual([
+      {
+        id: work.id,
+        externalId: "work",
+        readable: true,
+        events: [],
+        lastEventAt: new Date(pastStart).toISOString(),
+      },
+    ]);
+    expect(await versions()).toEqual(before);
+  });
+
+  it("seals both OAuth credentials on connection and reconnection", async () => {
+    const userId = (await host("GET", "/api/me")).body.id;
+    const box = new SecretBox(h.config.encryptionKey);
+    const store = h.app.marscal.calendars;
+    let original: string | undefined;
+    for (const version of ["first", "replacement"]) {
+      const fixture = {
+        accessToken: `test-access-${version}`,
+        refreshToken: `test-refresh-${version}`,
+        expiresAt: Date.now() + 3_600_000,
+      };
+      const connection = await store.addConnection(userId, "google", "test@example.test", fixture);
+      original ??= connection;
+      expect(connection).toBe(original);
+      const { rows } = await h.db.query<{ credentials: Buffer }>(
+        "SELECT credentials FROM calendar_connections WHERE id = $1",
+        [connection],
+      );
+      const stored = rows[0]?.credentials;
+      expect.assert(stored);
+      expect(stored.includes(fixture.accessToken)).toBe(false);
+      expect(stored.includes(fixture.refreshToken)).toBe(false);
+      expect(box.openJson(stored)).toEqual(fixture);
+    }
   });
 });

@@ -35,11 +35,16 @@ import {
   useToast,
 } from "../../components/ui";
 import { plural, useT } from "../../i18n";
+import {
+  clearHiddenSuggestions,
+  findingKey,
+  loadHiddenSuggestions,
+  rememberHiddenSuggestion,
+} from "../../lib/review-preferences";
 import { timeFormat } from "../../lib/time";
 import { useMe } from "../../session";
 
 const USES: CalendarUse[] = ["block", "show", "ignore"];
-const HIDDEN_KEY = "marscal.calendarReview.hidden";
 
 type Row = ConnectedCalendar & { connection: CalendarConnection; destination: boolean };
 
@@ -83,33 +88,19 @@ function useReadings(ids: string[]) {
   return { readings, waiting: waiting.length, again: () => setReadings(new Map()) };
 }
 
-/** Suggestions the person hid, in this browser. One that changes appears again. */
+/** Keep time conflicts in page state only. The other preferences can survive a reload. */
 function useHidden() {
-  const [hidden, setHidden] = useState<string[]>(() => {
-    try {
-      const stored = JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? "[]");
-      return Array.isArray(stored) ? stored.map(String) : [];
-    } catch {
-      return [];
-    }
-  });
-  const save = (keys: string[]) => {
-    setHidden(keys);
-    try {
-      localStorage.setItem(HIDDEN_KEY, JSON.stringify(keys));
-    } catch {
-      // Private windows may refuse: then it stays hidden until the page closes.
-    }
+  const [hidden, setHidden] = useState(loadHiddenSuggestions);
+  const hide = (f: CalendarFinding) => {
+    setHidden((previous) => [...previous, findingKey(f)]);
+    rememberHiddenSuggestion(f);
   };
-  return { hidden, save };
+  const showAll = () => {
+    setHidden([]);
+    clearHiddenSuggestions();
+  };
+  return { hidden, hide, showAll };
 }
-
-const keyOf = (f: CalendarFinding) =>
-  JSON.stringify([
-    f.rule,
-    [...f.calendarIds].sort(),
-    f.rule === "different_times" ? [f.title, ...f.copies.map((c) => c.start)] : null,
-  ]);
 
 function toReview(row: Row, reading: CalendarReading): ReviewCalendar {
   return {
@@ -166,7 +157,7 @@ function Review({
 }) {
   const t = useT();
   const toast = useToast();
-  const { hidden, save } = useHidden();
+  const { hidden, hide, showAll } = useHidden();
   const [saving, setSaving] = useState(false);
   const rows = useMemo(
     () =>
@@ -196,7 +187,7 @@ function Review({
     );
   }, [compared, readings, waiting]);
 
-  const visible = findings.filter((f) => !hidden.includes(keyOf(f)));
+  const visible = findings.filter((f) => !hidden.includes(findingKey(f)));
   const names = new Map(rows.map((r) => [r.id, r]));
   const broken = overview.connections.filter((c) => c.status === "error");
   const unreadable = compared.filter((r) => readings.get(r.id)?.readable === false);
@@ -317,7 +308,7 @@ function Review({
             findings.length > visible.length && (
               <span className="review-hidden">
                 {plural(t, "review.dismissed", findings.length - visible.length)}
-                <Button size="sm" variant="ghost" onClick={() => save([])}>
+                <Button size="sm" variant="ghost" onClick={showAll}>
                   {t("review.dismissed.show")}
                 </Button>
               </span>
@@ -328,12 +319,12 @@ function Review({
             <ul className="review-findings">
               {visible.map((f) => (
                 <FindingCard
-                  key={keyOf(f)}
+                  key={findingKey(f)}
                   finding={f}
                   rows={names}
                   saving={saving}
                   onChange={(changes) => void change(changes)}
-                  onHide={() => save([...hidden, keyOf(f)])}
+                  onHide={() => hide(f)}
                 />
               ))}
             </ul>
@@ -455,7 +446,7 @@ function FindingCard({
           </Button>
         )}
         <Button size="sm" variant="ghost" onClick={onHide}>
-          {t("review.dismiss")}
+          {t(f.rule === "different_times" ? "review.dismissThisVisit" : "review.dismiss")}
         </Button>
       </div>
     </li>

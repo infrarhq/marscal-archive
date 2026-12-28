@@ -16,7 +16,7 @@ Every [release](https://github.com/infrarhq/marscal/releases) has a public image
 and ARM64. Take the deployment files from the same version:
 
 ```sh
-version=0.5.0    # the release you want to run
+version=0.6.0    # the release you want to run
 git clone --depth 1 --branch "v$version" https://github.com/infrarhq/marscal.git
 mkdir -m 700 marscal-instance
 cp marscal/deploy/self-hosted/{compose.yaml,check.mjs,init.sql,setup.sh,Caddyfile} marscal-instance/
@@ -24,7 +24,7 @@ cd marscal-instance
 sh setup.sh
 ```
 
-The image is `ghcr.io/infrarhq/marscal:0.5.0`, with the version you chose. To build it
+The image is `ghcr.io/infrarhq/marscal:0.6.0`, with the version you chose. To build it
 yourself instead, use a clean checkout of a reviewed revision, without secrets, backups or
 a live installation inside it, and run in the repository root:
 
@@ -60,6 +60,10 @@ exported variables override Compose settings.
   if needed. Test a member and an administrator. Both login methods can be
   enabled, but accounts do not merge by email. See [authentication](authentication.md)
   before changing an active provider.
+* **Browser sessions:** the defaults are four hours of inactivity and 24 hours
+  from sign in. To change them, set `MARSCAL_SESSION_IDLE_MINUTES` and
+  `MARSCAL_SESSION_TTL_HOURS` in `.env` to positive whole numbers. The earlier
+  deadline applies. See [Configuration](configuration.md) for upgrade behaviour.
 * **Video calls:** events with a generated link use the public Jitsi service at
   `meet.jit.si`, outside your installation. To use your own, set
   `MARSCAL_VIDEO_URL_TEMPLATE`, for example `'https://meet.example.org/{uuid}'`.
@@ -169,12 +173,24 @@ node deploy/self-hosted/smoke.mjs marscal:candidate marscal:previous
 ```
 
 The test uses random loopback ports, a new Compose project, a disposable
-Postgres volume and Mailpit. It checks repeat setup, metrics and domain
-restrictions, admin login, a real booking, conflict rejection, guest mail,
-restart, image replacement and a restore into an empty volume. Only its
-own project is removed. Without a previous build it tests replacement with
-the same image, not cross-version compatibility. It does not test public TLS,
-an external identity provider or real SMTP delivery.
+Postgres volume, Mailpit and Radicale. It checks repeat setup, metrics and
+domain restrictions, admin login and session cookie attributes. It connects a
+test calendar, makes a booking, checks conflict rejection and confirms mail
+to both the guest and the organiser. It removes only its own project.
+
+After restart, image replacement and restore to an empty volume, the test
+checks the original guest link and refreshes the saved CalDAV connection.
+It recreates the test calendar on each fresh Radicale instance. After a restore
+it also checks that Marscal discovers a calendar created after the backup. Radicale
+accepts test credentials. Verify public TLS, external provider authentication
+and SMTP delivery separately. With one build, replacement uses the same image.
+
+With a previous image, the test also rehearses rollback. It stops the old
+application and takes a separate backup before the upgrade. After checking
+the candidate and restoring its backup, the test restores the earlier backup
+to another empty volume. It starts the previous image with the original
+settings, signs in again and repeats the booking, guest link and calendar
+checks. The reported time includes the restore and verification on this host.
 
 ## Kubernetes
 
@@ -192,7 +208,7 @@ trusted TLS proxy. Replace the version, origin, admin mailbox and domain.
 ```yaml
 image:
   repository: ghcr.io/infrarhq/marscal
-  tag: "0.5.0"
+  tag: "0.6.0"
 publicUrl: https://cal.example.org
 existingSecret: marscal-runtime
 config:
