@@ -169,12 +169,24 @@ node deploy/self-hosted/smoke.mjs marscal:candidate marscal:previous
 ```
 
 The test uses random loopback ports, a new Compose project, a disposable
-Postgres volume and Mailpit. It checks repeat setup, metrics and domain
-restrictions, admin login, a real booking, conflict rejection, guest mail,
-restart, image replacement and a restore into an empty volume. Only its
-own project is removed. Without a previous build it tests replacement with
-the same image, not cross-version compatibility. It does not test public TLS,
-an external identity provider or real SMTP delivery.
+Postgres volume, Mailpit and Radicale. It checks repeat setup, metrics and
+domain restrictions, admin login and session cookie attributes. It connects a
+test calendar, makes a booking, checks conflict rejection and confirms mail
+to both the guest and the organiser. It removes only its own project.
+
+After restart, image replacement and restore to an empty volume, the test
+checks the original guest link and refreshes the saved CalDAV connection.
+It recreates the test calendar on each fresh Radicale instance. After a restore
+it also checks that Marscal discovers a calendar created after the backup. Radicale
+accepts test credentials. Verify public TLS, external provider authentication
+and SMTP delivery separately. With one build, replacement uses the same image.
+
+With a previous image, the test also rehearses rollback. It stops the old
+application and takes a separate backup before the upgrade. After checking
+the candidate and restoring its backup, the test restores the earlier backup
+to another empty volume. It starts the previous image with the original
+settings, signs in again and repeats the booking, guest link and calendar
+checks. The reported time includes the restore and verification on this host.
 
 ## Kubernetes
 

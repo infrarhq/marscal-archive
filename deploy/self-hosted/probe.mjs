@@ -10,6 +10,20 @@ export async function until(read) {
   throw new Error("Timed out waiting for a local service");
 }
 
+// The disposable CalDAV server is separate from the database under test.
+export async function prepareCalendar(port, name = "work") {
+  const url = `http://127.0.0.1:${port}/owner/${name}/`;
+  const response = await until(() =>
+    fetch(url, {
+      method: "MKCALENDAR",
+      headers: { authorization: `Basic ${Buffer.from("owner:fixture").toString("base64")}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(3000),
+    }).catch(() => null),
+  );
+  assert.equal(response.status, 201);
+}
+
 // Only contact the local application and its disposable Mailpit inbox.
 export function probe(port, mailPort) {
   async function request(path, body, cookie, status = 200) {
@@ -55,10 +69,14 @@ export function probe(port, mailPort) {
     assert.ok(code);
     const response = await request("/api/auth/email/verify", { email, code });
     assert.equal((await response.json()).status, "signed_in");
-    const cookie = response.headers
+    const header = response.headers
       .getSetCookie()
-      .find((value) => value.startsWith("marscal_session="))
-      ?.split(";")[0];
+      .find((value) => value.startsWith("marscal_session="));
+    assert.ok(header);
+    const [cookie, ...attributes] = header.split(/;\s*/);
+    for (const flag of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"]) {
+      assert.ok(attributes.includes(flag), `Missing cookie attribute: ${flag}`);
+    }
     assert.ok(cookie);
     const me = await (await request("/api/me", undefined, cookie)).json();
     assert.ok(me.isAdmin && me.email === email);
