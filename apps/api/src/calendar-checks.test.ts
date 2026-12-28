@@ -8,6 +8,7 @@ import {
   type RemoteCalendar,
   type RemoteEvent,
 } from "./calendars/types.js";
+import { SecretBox } from "./lib/secretbox.js";
 import { client, createHarness, databaseAvailable, type Harness } from "./test/harness.js";
 
 const creds: OAuthCredentials = {
@@ -546,5 +547,31 @@ describe.skipIf(!(await databaseAvailable()))("background check of connected acc
       },
     ]);
     expect(await versions()).toEqual(before);
+  });
+
+  it("seals both OAuth credentials on connection and reconnection", async () => {
+    const userId = (await host("GET", "/api/me")).body.id;
+    const box = new SecretBox(h.config.encryptionKey);
+    const store = h.app.marscal.calendars;
+    let original: string | undefined;
+    for (const version of ["first", "replacement"]) {
+      const fixture = {
+        accessToken: `test-access-${version}`,
+        refreshToken: `test-refresh-${version}`,
+        expiresAt: Date.now() + 3_600_000,
+      };
+      const connection = await store.addConnection(userId, "google", "test@example.test", fixture);
+      original ??= connection;
+      expect(connection).toBe(original);
+      const { rows } = await h.db.query<{ credentials: Buffer }>(
+        "SELECT credentials FROM calendar_connections WHERE id = $1",
+        [connection],
+      );
+      const stored = rows[0]?.credentials;
+      expect.assert(stored);
+      expect(stored.includes(fixture.accessToken)).toBe(false);
+      expect(stored.includes(fixture.refreshToken)).toBe(false);
+      expect(box.openJson(stored)).toEqual(fixture);
+    }
   });
 });

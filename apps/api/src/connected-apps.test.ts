@@ -706,6 +706,40 @@ describe.skipIf(!(await databaseAvailable()))("connected apps", () => {
     });
     expect(refreshed.body.error).toBe("invalid_grant");
   });
+
+  it("cleans up an unused connection 30 days after the initial exchange", async () => {
+    const session = await h.login({ subject: "lifetime", email: "lifetime@example.test" });
+    await tokens(session);
+    const { body } = await client(h, session)("GET", "/api/connected-apps");
+    expect(body.apps).toHaveLength(1);
+    const grantId = body.apps[0].id;
+    // The code is consumed and the pair is issued in the same database transaction.
+    const { rows } = await h.db.query(
+      `SELECT r.expires_at - c.used_at = interval '30 days' AS thirty_days
+       FROM oauth_tokens r JOIN oauth_tokens c USING (grant_id)
+       WHERE r.grant_id = $1 AND r.kind = 'refresh' AND c.kind = 'code'`,
+      [grantId],
+    );
+    expect(rows).toEqual([{ thirty_days: true }]);
+
+    // Advance only this connection's deadlines. A grant with no tokens would
+    // still appear in the left join if housekeeping left it behind.
+    const advanceAndPrune = async (hours: number) => {
+      await h.db.query(
+        "UPDATE oauth_tokens SET expires_at = expires_at - make_interval(hours => $2) WHERE grant_id = $1",
+        [grantId, hours],
+      );
+      await pruneConnectedApps(h.db);
+      const remaining = await h.db.query(
+        `SELECT t.kind FROM oauth_grants g LEFT JOIN oauth_tokens t ON t.grant_id = g.id
+         WHERE g.id = $1`,
+        [grantId],
+      );
+      return remaining.rows;
+    };
+    expect(await advanceAndPrune(30 * 24 - 1)).toEqual([{ kind: "refresh" }]);
+    expect(await advanceAndPrune(1)).toEqual([]);
+  });
 });
 
 describe("limits of connected apps", () => {
@@ -746,4 +780,8 @@ describe("limits of connected apps", () => {
       await h.close();
     }
   }, 30_000);
+
+  it("sets the hourly change allowance to 60 per connection", () => {
+    expect(WRITES_PER_HOUR).toBe(60);
+  });
 });

@@ -529,6 +529,16 @@ describe.skipIf(!dbUp)("marscal features", () => {
       try {
         const hook = await host("POST", "/api/webhooks", { url, events: ["booking.created"] });
         expect(hook.status).toBe(201);
+        const { rows } = await h.db.query<{ secret: Buffer }>(
+          "SELECT secret FROM webhooks WHERE id = $1",
+          [hook.body.id],
+        );
+        expect(rows[0]?.secret.includes(hook.body.secret)).toBe(false);
+        const hooks = await host("GET", "/api/webhooks");
+        expect(hooks.status).toBe(200);
+        expect(
+          hooks.body.find((item: { id: string }) => item.id === hook.body.id),
+        ).not.toHaveProperty("secret");
         const e = await newEvent({ slug: "hooked", title: "Hooked" });
         await anon("POST", "/api/public/bookings", {
           eventTypeId: e.id,

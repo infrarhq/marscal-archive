@@ -41,10 +41,11 @@ function expectPrivateDetailsOmitted(body: unknown) {
 describe.skipIf(!(await databaseAvailable()))("public booking privacy", () => {
   let h: Harness;
   let guest: ReturnType<typeof client>;
+  let workshopId: string;
   const reservations: BookingCreated[] = [];
 
   beforeAll(async () => {
-    h = await createHarness();
+    h = await createHarness({ rateLimit: true });
     guest = client(h);
     const admin = client(
       h,
@@ -71,6 +72,7 @@ describe.skipIf(!(await databaseAvailable()))("public booking privacy", () => {
       seatsPerSlot: 3,
     });
     expect(workshop.status).toBe(201);
+    workshopId = workshop.body.id;
     expect(workshop.body.seatsShowAttendees).toBe(false);
     const team = await admin("POST", "/api/teams", { name: "Sales", slug: "sales" });
     expect(team.status).toBe(201);
@@ -98,11 +100,35 @@ describe.skipIf(!(await databaseAvailable()))("public booking privacy", () => {
         attendee,
       });
       expect(booked.status).toBe(201);
+      expect(Number(booked.headers["x-ratelimit-limit"])).toBe(10);
       reservations.push(booked.body);
     }
     expect(reservations[0]?.uid).toBe(reservations[1]?.uid);
   });
   afterAll(() => h?.close());
+
+  it("reports separate request limits for availability, booking details and form submissions", async () => {
+    const day = upcomingMonday();
+    const range = new URLSearchParams({
+      eventTypeId: workshopId,
+      start: `${day}T08:00:00Z`,
+      end: `${day}T18:00:00Z`,
+    });
+    const slots = await guest("GET", `/api/public/slots?${range}`);
+    expect(slots.status).toBe(200);
+    expect(Number(slots.headers["x-ratelimit-limit"])).toBe(120);
+    const booking = reservations[0];
+    expect.assert(booking);
+    const details = await guest(
+      "GET",
+      `/api/public/bookings/${booking.uid}?token=${booking.manageToken}`,
+    );
+    expect(details.status).toBe(200);
+    expect(Number(details.headers["x-ratelimit-limit"])).toBe(60);
+    const form = await guest("POST", "/api/public/forms/contact", { responses: {} });
+    expect(form.status).toBe(200);
+    expect(Number(form.headers["x-ratelimit-limit"])).toBe(20);
+  });
 
   it("keeps invoicing details out of the company audit entry", async () => {
     const { rows } = await h.db.query("SELECT * FROM audit_log WHERE action = 'company.update'");

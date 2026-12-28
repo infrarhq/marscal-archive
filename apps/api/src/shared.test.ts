@@ -517,4 +517,34 @@ describe.skipIf(!(await databaseAvailable()))("shared service, Personal", () => 
     expect((await a.request("GET", `/api/bookings/${moved.body.uid}`)).status).toBe(200);
     expect((await b.request("GET", `/api/bookings/${moved.body.uid}`)).status).toBe(404);
   });
+
+  it("prunes unused app connections after 30 days independently in each workspace", async () => {
+    const shared = app.marscal.shared;
+    assert(shared);
+    const unusedConnection = async (email: string, elapsedHours: number) => {
+      const { cookie, me } = await signIn(email);
+      const { token } = await connect(app, config.publicUrl, cookie);
+      expect((await token()).status).toBe(200);
+      // Move only the freshly issued deadlines for this workspace.
+      const { rows } = await owner.query(
+        `UPDATE oauth_tokens t SET expires_at = t.expires_at - make_interval(hours => $2)
+           FROM oauth_grants g
+          WHERE (g.workspace_id, g.id) = (t.workspace_id, t.grant_id) AND g.user_id = $1
+          RETURNING t.kind`,
+        [me.id, elapsedHours],
+      );
+      expect(rows.map((row) => row.kind)).toContain("refresh");
+      return me.id;
+    };
+    const expired = await unusedConnection("expired-app@example.test", 30 * 24);
+    const current = await unusedConnection("current-app@example.test", 30 * 24 - 1);
+    await shared.prune();
+    const { rows } = await owner.query(
+      `SELECT g.user_id, t.kind FROM oauth_grants g
+         LEFT JOIN oauth_tokens t ON (t.workspace_id, t.grant_id) = (g.workspace_id, g.id)
+        WHERE g.user_id IN ($1, $2)`,
+      [expired, current],
+    );
+    expect(rows).toEqual([{ user_id: current, kind: "refresh" }]);
+  });
 });
